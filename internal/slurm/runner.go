@@ -149,3 +149,11 @@ const DemoRun = "nextflow/qc-run"
 
 // DemoUser is the user whose jobs are "mine" in the demo.
 const DemoUser = "alice"
+
+// NoSlurm is a Runner for a machine without Slurm's commands (a view of
+// collect's snapshots, say): every command fails, saying so.
+type NoSlurm struct{}
+
+func (NoSlurm) Run(_ context.Context, c Cmd) ([]byte, error) {
+	return nil, fmt.Errorf("%s is not on this machine", c.Name)
+}

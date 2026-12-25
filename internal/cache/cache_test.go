@@ -153,3 +153,25 @@ func TestMigrateFromSchema1(t *testing.T) {
 		t.Errorf("after the migration: %d tasks, %v", len(ts), err)
 	}
 }
+
+func TestLockWait(t *testing.T) {
+	c := open(t)
+	unlock, err := c.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.LockWait(100 * time.Millisecond); !errors.Is(err, ErrBusy) {
+		t.Errorf("held: %v", err)
+	}
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		unlock()
+	}()
+	start := time.Now()
+	u2, err := c.LockWait(5 * time.Second)
+	if err != nil || time.Since(start) < 250*time.Millisecond {
+		t.Errorf("waited %v: %v", time.Since(start), err)
+	} else {
+		u2()
+	}
+}

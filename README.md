@@ -147,6 +147,10 @@ theme = "auto"
 # Unset, it is ~/.local/share/slurm-monitor/cache.db.
 # db = "/local/scratch/me/slurm-monitor.db"
 
+# show the snapshots slurm-monitor collect writes here, instead of running
+# Slurm's commands (as --from does; "-" is collect's usual directory)
+# from = "-"
+
 # how often each view reruns its command while it is shown (5s at least,
 # to go easy on slurmctld). History runs only when opened and on r.
 [poll]
@@ -154,6 +158,13 @@ queue = "15s"     # squeue
 nodes = "30s"     # sinfo
 priority = "5m"   # sprio
 job = "15s"       # an open job's details (scontrol show job)
+history = "10m"   # collect only: sacct for every user's jobs
+
+# slurm-monitor collect
+[collect]
+# where the snapshots go; unset, ~/.local/share/slurm-monitor/snapshots
+# dir = "/shared/lab/slurm-monitor"
+history_hours = 24   # the history snapshot's window
 
 [nodes]
 # LOAD as a meter of load per CPU, beside the number
@@ -165,6 +176,131 @@ load_levels = [0.7, 0.9, 1.0]
 Durations are written like `"30s"`, `"2m"` or `"1m30s"`. A setting that
 is not one of these, or a value out of range, stops slurm-monitor with an
 error naming it, so a typo does not go unnoticed.
+
+## Collecting snapshots
+
+`slurm-monitor collect` runs in the background and does the polling once,
+for any number of views:
+
+```bash
+slurm-monitor collect                # until stopped; --once for one round
+slurm-monitor --from -               # a view of what it wrote
+slurm-monitor --from /shared/lab/slurm-monitor
+```
+
+It runs `squeue`, `sinfo` and `sprio` at the `[poll]` intervals, and
+`sacct` for every user's jobs of the last 24 hours every 10 minutes, and
+writes each as a JSON file (below) in its directory,
+`~/.local/share/slurm-monitor/snapshots` unless `--dir` or `collect.dir`
+says otherwise. Each file is written whole to a temporary file and then
+renamed, so a reader never sees half of one. A command that fails leaves
+the file as it was, with the error in the manifest.
+
+It is also the cache's routine writer: finished jobs' CPU time and MaxRSS
+(where the cluster records them), and the `.command.trace` in the work dir
+of each finished Nextflow task (a job named `nf-…`) that the cache does not
+have yet. It writes only while holding the cache's lock file, and waits
+for an `import` that holds it (as `import` waits for it).
+
+**One collect per directory.** collect holds `collect.lock` in its
+directory (host, process, user, start), refreshed every 30 seconds. A
+second collect for the directory stops at once and names the first. A lock
+left by a collect that died is taken over: at once on the same host, and
+after 5 minutes without a refresh from another host, as when the directory is on NFS and collect ran on another
+login node.
+
+**Views of snapshots** (`--from DIR`, or `from` in the settings) read the
+files instead of running Slurm's commands, looking for newer ones every 5
+seconds (they read the small manifest, and a file only when it is newer).
+The status bar says when the shown snapshot was taken and how old it is,
+and changes colour, saying collect may have stopped, when it is more than
+three of collect's intervals (and a minute) late. History shows collect's 24 hours (`m`, `u` and
+`/` still choose whose jobs and which), and `+`/`-` do nothing. A job's
+details and output files are still read when you open them, as they are
+not in the snapshots; on a machine without Slurm's commands, the details
+say so.
+
+Views read only, so any number can run at once, as one user or many. On a
+shared account (one many people log in to), each person runs their own
+view as usual, or `--from` the account's collect, so that extra viewers add
+nothing to what Slurm is asked. One shared tmux pane is not a good fit: all
+who attach share the one view, and press each other's keys.
+
+### As a systemd user service
+
+`contrib/slurm-monitor-collect.service` runs collect as a user service:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp contrib/slurm-monitor-collect.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now slurm-monitor-collect
+journalctl --user -u slurm-monitor-collect
+```
+
+Edit `ExecStart` to where the binary is, and `PATH` so Slurm's commands
+are on it. A user service stops when its user's last session ends, unless
+lingering is on (`loginctl enable-linger $USER`), which many clusters let
+only admins turn on; without it, collect runs while you are logged in (or
+in tmux), and a cron `@reboot` line or a job of the cluster's own are the
+other ways. Run it on one login node.
+
+### The files
+
+All are UTF-8 JSON. Times are RFC 3339 (`2026-12-25T10:30:00-08:00`), and
+`""` when unknown; a field may be added within a schema, so a reader
+should ignore fields it does not know. `schema` goes up only when a change
+would break a reader.
+
+`manifest.json`, rewritten after each read:
+
+```json
+{
+  "schema": 1,
+  "updated": "2026-12-25T10:30:05-08:00",
+  "host": "login1", "user": "analysis", "pid": 41211,
+  "started": "2026-12-25T08:00:00-08:00",
+  "slurm_version": "20.11.8",
+  "job_acct_gather_type": "jobacct_gather/none",
+  "files": {
+    "queue":    {"file": "queue.json", "taken": "2026-12-25T10:30:05-08:00", "every_seconds": 15},
+    "priority": {"file": "priority.json", "taken": "2026-12-25T10:25:00-08:00", "every_seconds": 300,
+                 "error": "sprio: error: ...", "error_at": "2026-12-25T10:30:00-08:00"}
+  }
+}
+```
+
+`error` and `error_at` are there while the last read failed; `taken` is
+then the time of the data the file still holds.
+
+Each of `queue.json`, `nodes.json`, `priority.json` and `history.json`
+starts with `schema`, `kind` (its name), `taken`, `host`, `slurm_version`
+and `every_seconds`, then holds its rows:
+
+- **`queue.json`**, `jobs`: `id` (unique, also per array task),
+  `display_id` (`1234_5`, `1234_[6-10]`), `partition`, `user`, `account`,
+  `qos`, `state`, `time_used` and `time_limit` (as Slurm prints them),
+  `used_seconds`, `limit_seconds` (`-1`: none), `nodes`, `cpus`,
+  `min_memory` (`4G`, `500M`, per node or per CPU as requested), `submit`,
+  `start` (expected, while pending), `priority`, `reason` (`(Priority)`
+  while pending, else the node list), `name`.
+- **`nodes.json`**, `nodes`: `name`, `partitions` (a list), `state` (with
+  Slurm's flags: `mixed~`, `drained*`), `cpus_alloc`, `cpus_idle`,
+  `cpus_other`, `cpus_total`, `load` (`-1`: not reported), `memory_mb`,
+  `alloc_mem_mb`, `free_mem_mb` (`-1`: not reported), `gres`, `features`,
+  `reason`.
+- **`priority.json`**, `priority`: `id`, `partition`, `user`, `priority`,
+  and the weighted factors `age`, `assoc`, `fairshare`, `jobsize`,
+  `partition_prio`, `qos`, and `tres` as printed (`cpu=12,mem=3`).
+- **`history.json`**, `hours` (the window) and `history`: `id`,
+  `display_id`, `state` (`COMPLETED`, `CANCELLED by 1001`), `exit_code`
+  (`code:signal`), `user`, `account`, `partition`, `submit`, `start`, `end`,
+  `elapsed_seconds`, `total_cpu_seconds`, `cpus`, `nodes`, `req_mem` (as
+  sacct prints it: `4000Mn`, `2Gc`), `max_rss_bytes` (`-1`: no step says),
+  `node_list`, `work_dir`, `name`. Running jobs are in it too.
+
+The files hold every user's job names, paths and node names: put the
+directory where those who read it may see them.
 
 ## How it behaves
 
@@ -241,12 +377,14 @@ throwaway cache.
 ## Layout
 
 ```
-main.go                flags: --demo, --fixtures DIR, --db FILE, --config FILE, --theme, --no-mouse, --version; import
+main.go                flags: --demo, --fixtures DIR, --from DIR, --db FILE, --config FILE, --theme, --no-mouse, --version; import, collect
 term.go                Bubble Tea options for tmux/screen (from fleur)
 internal/config        the settings file
 internal/slurm         the commands, a Runner (exec, or fixtures), the parsers
 internal/nftrace        Nextflow's trace.txt, .command.trace and .command.run
 internal/cache         the SQLite cache (schema, migrations, lock file)
+internal/collect       collect: the snapshots' files, their lock, the loop
+contrib/               a systemd user unit for collect
 internal/ui            the Bubble Tea model: tabs, polling, the views
 cmd/snapshot           render frames to HTML or text (docs, screenshots)
 scripts/capture-fixtures.sh

@@ -14,6 +14,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/dfornika/slurm-monitor/internal/cache"
+	"github.com/dfornika/slurm-monitor/internal/collect"
 	"github.com/dfornika/slurm-monitor/internal/slurm"
 )
 
@@ -63,6 +64,7 @@ type Options struct {
 	Mode   string // shown in the status bar ("demo", "fixtures"), or ""
 	Mouse  bool   // capture the mouse (dragging column headers, the wheel)
 	Cache  string // the cache file (Efficiency)
+	From   string // a directory of collect's snapshots to show, instead of running Slurm's commands
 	Files  fs.FS  // where imports read paths from: the file system, as this user
 
 	// How often Queue, Nodes and Priority, and an open job's details, are
@@ -117,7 +119,10 @@ type Model struct {
 	colCur  [nTabs]int            // its column, among those shown
 	mouse   bool                  // the mouse is captured, for dragging headers
 
-	every       [nTabs]time.Duration // each tab's poll interval (0: on demand)
+	every       [nTabs]time.Duration
+	from        string                   // showing collect's snapshots in this directory
+	snapTaken   [nTabs]time.Time         // with from: when the shown snapshot was taken
+	snapEntry   [nTabs]collect.FileEntry // each tab's poll interval (0: on demand)
 	detailEvery time.Duration
 	theme       string // "dark", "light" or "" (follow the terminal)
 	loadMeter   bool
@@ -159,6 +164,12 @@ func New(o Options) Model {
 	}
 	if o.JobEvery > 0 {
 		m.detailEvery = o.JobEvery
+	}
+	if o.From != "" {
+		m.from = o.From
+		for t := range fromKinds {
+			m.every[t] = fromEvery
+		}
 	}
 	if o.LoadLevels != [3]float64{} {
 		m.loadLevels = o.LoadLevels
@@ -220,6 +231,9 @@ func (m Model) fetchConfig() tea.Cmd {
 }
 
 func (m Model) fetch(t tab) tea.Cmd {
+	if _, ok := fromKinds[t]; ok && m.from != "" {
+		return m.fetchFrom(t)
+	}
 	r := m.runner
 	ctx := context.Background()
 	switch t {
@@ -367,12 +381,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case versionMsg:
 		m.version = string(msg)
 	case configMsg:
-		if rec, ok := slurm.Config(msg).UsageRecorded(); ok {
-			m.usage, m.acctType = usageNone, msg["JobAcctGatherType"]
-			if rec {
-				m.usage = usageRecorded
-			}
-		}
+		m.gotConfig(msg)
 	case effMsg:
 		m.now = time.Now()
 		if m.done(effTab, msg.err) {
@@ -418,6 +427,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.done(priorityTab, msg.err) {
 			m.prios = msg.prios
 		}
+	case fromMsg:
+		m.now = time.Now()
+		m.gotFrom(msg)
 	case followMsg:
 		m.now = time.Now()
 		cmd := m.gotFollow(msg)
@@ -572,6 +584,9 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m = m.openPicker()
 		}
 	case "+", "-":
+		if m.tab == historyTab && m.from != "" {
+			break // the window is collect's
+		}
 		if m.tab == historyTab {
 			k := 0
 			for j, h := range histWindows {
@@ -777,7 +792,10 @@ func (m Model) statusBar() string {
 	if m.full() {
 		every = m.detailEvery
 	}
+	fromNote := m.fromNote()
 	switch {
+	case fromNote != "":
+		parts = append(parts, fromNote)
 	case f.busy:
 		parts = append(parts, "running "+cmd+"…")
 	case !f.at.IsZero() && every > 0:
@@ -893,3 +911,13 @@ var helpText = strings.Join([]string{
 	"slurm-monitor only reads (squeue, sinfo, scontrol, sacct, sprio);",
 	"it never changes a job.",
 }, "\n")
+
+// gotConfig notes whether the cluster records jobs' usage.
+func (m *Model) gotConfig(msg configMsg) {
+	if rec, ok := slurm.Config(msg).UsageRecorded(); ok {
+		m.usage, m.acctType = usageNone, msg["JobAcctGatherType"]
+		if rec {
+			m.usage = usageRecorded
+		}
+	}
+}

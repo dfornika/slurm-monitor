@@ -21,11 +21,20 @@ const MinPoll = 5 * time.Second
 // Config holds the settings. Load fills in defaults for what the file leaves
 // out.
 type Config struct {
-	Mouse bool   `toml:"mouse"`
-	Theme string `toml:"theme"` // auto, dark or light
-	DB    string `toml:"db"`    // the cache file, or "" for the usual place
-	Poll  Poll   `toml:"poll"`
-	Nodes Nodes  `toml:"nodes"`
+	Mouse   bool    `toml:"mouse"`
+	Theme   string  `toml:"theme"` // auto, dark or light
+	DB      string  `toml:"db"`    // the cache file, or "" for the usual place
+	From    string  `toml:"from"`  // views: show collect's snapshots in this directory
+	Poll    Poll    `toml:"poll"`
+	Nodes   Nodes   `toml:"nodes"`
+	Collect Collect `toml:"collect"`
+}
+
+// Collect are `slurm-monitor collect`'s settings (it polls at Poll's
+// intervals too).
+type Collect struct {
+	Dir          string `toml:"dir"`           // where the snapshots go, "" for the usual place
+	HistoryHours int    `toml:"history_hours"` // the history snapshot's window
 }
 
 // Poll is how often each view reruns its command while it is shown.
@@ -33,7 +42,8 @@ type Poll struct {
 	Queue    time.Duration `toml:"queue"`
 	Nodes    time.Duration `toml:"nodes"`
 	Priority time.Duration `toml:"priority"`
-	Job      time.Duration `toml:"job"` // an open job's details
+	Job      time.Duration `toml:"job"`     // an open job's details
+	History  time.Duration `toml:"history"` // collect: sacct for every user's jobs
 }
 
 // Nodes are the Nodes tab's settings.
@@ -49,8 +59,10 @@ func Default() Config {
 	return Config{
 		Mouse: true,
 		Theme: "auto",
-		Poll:  Poll{Queue: 15 * time.Second, Nodes: 30 * time.Second, Priority: 5 * time.Minute, Job: 15 * time.Second},
-		Nodes: Nodes{LoadMeter: true, LoadLevels: []float64{0.7, 0.9, 1.0}},
+		Poll: Poll{Queue: 15 * time.Second, Nodes: 30 * time.Second, Priority: 5 * time.Minute, Job: 15 * time.Second,
+			History: 10 * time.Minute},
+		Collect: Collect{HistoryHours: 24},
+		Nodes:   Nodes{LoadMeter: true, LoadLevels: []float64{0.7, 0.9, 1.0}},
 	}
 }
 
@@ -101,9 +113,11 @@ func Parse(name, text string) (Config, error) {
 		}
 		return Default(), fmt.Errorf("%s: unknown setting %s", name, strings.Join(keys, ", "))
 	}
-	if rest, ok := strings.CutPrefix(c.DB, "~/"); ok {
-		if home, err := os.UserHomeDir(); err == nil {
-			c.DB = filepath.Join(home, rest)
+	for _, p := range []*string{&c.DB, &c.From, &c.Collect.Dir} {
+		if rest, ok := strings.CutPrefix(*p, "~/"); ok {
+			if home, err := os.UserHomeDir(); err == nil {
+				*p = filepath.Join(home, rest)
+			}
 		}
 	}
 	if err := c.check(); err != nil {
@@ -121,14 +135,31 @@ func (c Config) check() error {
 	for _, p := range []struct {
 		key string
 		d   time.Duration
-	}{{"poll.queue", c.Poll.Queue}, {"poll.nodes", c.Poll.Nodes}, {"poll.priority", c.Poll.Priority}, {"poll.job", c.Poll.Job}} {
+	}{{"poll.queue", c.Poll.Queue}, {"poll.nodes", c.Poll.Nodes}, {"poll.priority", c.Poll.Priority}, {"poll.job", c.Poll.Job}, {"poll.history", c.Poll.History}} {
 		if p.d < MinPoll {
 			return fmt.Errorf("%s = %s: the shortest is %s", p.key, p.d, MinPoll)
 		}
+	}
+	if h := c.Collect.HistoryHours; h < 1 || h > 24*31 {
+		return fmt.Errorf("collect.history_hours = %d: give 1 to 744", h)
 	}
 	l := c.Nodes.LoadLevels
 	if len(l) != 3 || !(0 < l[0] && l[0] <= l[1] && l[1] <= l[2]) {
 		return fmt.Errorf("nodes.load_levels = %v: give three rising numbers above 0, such as [0.7, 0.9, 1.0]", l)
 	}
 	return nil
+}
+
+// DefaultSnapshotDir is where collect writes, and --from looks, by default:
+// $XDG_DATA_HOME/slurm-monitor/snapshots (~/.local/share/...).
+func DefaultSnapshotDir() string {
+	dir := os.Getenv("XDG_DATA_HOME")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		dir = filepath.Join(home, ".local", "share")
+	}
+	return filepath.Join(dir, "slurm-monitor", "snapshots")
 }

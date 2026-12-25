@@ -1,0 +1,30 @@
+# A systemd user service that runs `slurm-monitor collect`, so views can
+# show its snapshots (slurm-monitor --from -) without each polling Slurm.
+#
+#   mkdir -p ~/.config/systemd/user
+#   cp contrib/slurm-monitor-collect.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now slurm-monitor-collect
+#   journalctl --user -u slurm-monitor-collect      # what it says
+#
+# It stops when you log out unless lingering is on for your account
+# (loginctl enable-linger), which many clusters leave to their admins.
+# Run it on one login node: a second collect for the same directory is
+# refused, also from another node when the directory is on a shared disk.
+
+[Unit]
+Description=slurm-monitor collect: snapshots of the Slurm cluster for slurm-monitor views
+After=network-online.target
+
+[Service]
+Type=simple
+# Where you put the binary; %h is your home directory.
+ExecStart=%h/bin/slurm-monitor collect
+# Slurm's commands must be on PATH; a login shell's PATH is not used here.
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=60
+Nice=10
+
+[Install]
+WantedBy=default.target

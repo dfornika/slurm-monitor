@@ -303,24 +303,10 @@ func (m Model) loadEff() tea.Cmd {
 	}
 }
 
-// put saves tasks in the cache, as the one writer, and records source (if
-// not "") as imported.
+// put saves tasks in the cache, waiting for another writer (collect, say)
+// to finish, and records source (if not "") as imported.
 func put(path string, tasks []cache.Task, source string) (cache.Added, error) {
-	c, err := cache.Open(path)
-	if err != nil {
-		return cache.Added{}, err
-	}
-	defer c.Close()
-	unlock, err := c.Lock()
-	if err != nil {
-		return cache.Added{}, err
-	}
-	defer unlock()
-	a, err := c.Put(tasks)
-	if err == nil && source != "" {
-		err = c.AddSource(source, len(tasks))
-	}
-	return a, err
+	return cache.Save(path, tasks, source, cache.WriterWait)
 }
 
 // importPath reads the Nextflow traces under p into the cache.
@@ -468,36 +454,7 @@ func (m Model) importHistory() tea.Cmd {
 		if err != nil {
 			return importMsg{err: err}
 		}
-		var tasks []cache.Task
-		dirs, missing := 0, 0
-		for _, j := range jobs {
-			if have[j.ID] {
-				continue
-			}
-			t, err := nftrace.ReadTaskDir(files, strings.TrimPrefix(j.WorkDir, "/"))
-			if err != nil {
-				missing++
-				continue
-			}
-			dirs++
-			t.JobID = j.ID
-			if t.Name == "" {
-				t.Name = j.Name
-			}
-			if t.Submit.IsZero() {
-				t.Submit = j.Submit
-			}
-			if t.Status == "" {
-				t.Status = j.BaseState()
-			}
-			if t.ReqCPUs < 0 {
-				t.ReqCPUs = j.CPUs
-			}
-			if t.ReqMem < 0 {
-				t.ReqMem = j.ReqMemBytes()
-			}
-			tasks = append(tasks, cache.FromTrace(t))
-		}
+		tasks, dirs, missing := cache.TracesOf(files, jobs, have)
 		if len(tasks) == 0 {
 			return importMsg{note: fmt.Sprintf("nothing new: %d of History's jobs had no readable .command.trace in their work dir", missing)}
 		}
@@ -522,16 +479,9 @@ func (m Model) saveAcct(jobs []slurm.HistJob) tea.Cmd {
 	}
 	var tasks []cache.Task
 	for _, j := range jobs {
-		if !j.Finished() || j.MaxRSS < 0 && j.TotalCPU == 0 {
-			continue
+		if t, ok := cache.FromHist(j); ok {
+			tasks = append(tasks, t)
 		}
-		pct := -1.0
-		if j.Elapsed > 0 {
-			pct = 100 * j.TotalCPU.Seconds() / j.Elapsed.Seconds()
-		}
-		tasks = append(tasks, cache.Task{Key: "job:" + j.ID, Source: "sacct", JobID: j.ID, Process: nftrace.Process(j.Name),
-			Name: j.Name, WorkDir: j.WorkDir, Status: j.BaseState(), Exit: j.ExitCode, Submit: j.Submit,
-			Realtime: j.Elapsed, CPUPct: pct, PeakRSS: j.MaxRSS, ReqCPUs: j.CPUs, ReqMem: j.ReqMemBytes()})
 	}
 	if len(tasks) == 0 {
 		return nil

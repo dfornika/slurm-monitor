@@ -67,3 +67,15 @@ func holder(line string) string {
 	}
 	return fmt.Sprintf("process %d on %s since %s", pid, f[0], since)
 }
+
+// LockWait is Lock, waiting up to wait for another writer to finish.
+func (c *Cache) LockWait(wait time.Duration) (unlock func(), err error) {
+	deadline := time.Now().Add(wait)
+	for {
+		unlock, err = c.Lock()
+		if !errors.Is(err, ErrBusy) || !time.Now().Before(deadline) {
+			return unlock, err
+		}
+		time.Sleep(min(250*time.Millisecond, time.Until(deadline)))
+	}
+}
