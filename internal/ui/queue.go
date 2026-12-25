@@ -76,7 +76,7 @@ func matches(q string, fields ...string) bool {
 
 // shownJobs are the jobs of the user shown (or all) that match the filter,
 // sorted.
-func (m Model) shownJobs() []slurm.Job {
+func (m Model) computeJobs() []slurm.Job {
 	var out []slurm.Job
 	for _, j := range m.jobs {
 		if m.queueWho != "" && j.User != m.queueWho {
