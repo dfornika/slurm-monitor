@@ -33,7 +33,7 @@ var tabCmds = [nTabs]string{"squeue", "sinfo", "sacct", "sprio"}
 // How often each tab's command runs while the tab is shown (0: only when
 // the tab is opened or r is pressed), and the longest wait after errors.
 var (
-	pollEvery  = [nTabs]time.Duration{15 * time.Second, 30 * time.Second, 0, 5 * time.Minute}
+	pollEvery  = [nTabs]time.Duration{15 * time.Second, 30 * time.Second, 0, 5 * time.Minute} // the defaults
 	maxBackoff = 5 * time.Minute
 )
 
@@ -59,6 +59,14 @@ type Options struct {
 	Me     string // the user whose jobs "my jobs" shows
 	Mode   string // shown in the status bar ("demo", "fixtures"), or ""
 	Mouse  bool   // capture the mouse (dragging column headers, the wheel)
+
+	// How often Queue, Nodes and Priority, and an open job's details, are
+	// polled while shown; zero for the usual.
+	QueueEvery, NodesEvery, PriorityEvery, JobEvery time.Duration
+
+	Theme      string     // "dark" or "light", or "" (or "auto") for the terminal's background
+	LoadMeter  bool       // Nodes: LOAD as a meter of load per CPU
+	LoadLevels [3]float64 // where the meter turns yellow, orange, red; zero for 0.7, 0.9, 1.0
 }
 
 // Model is the monitor's state. Create it with New.
@@ -95,7 +103,13 @@ type Model struct {
 	colMode bool                  // the column cursor is shown ([ ] < >)
 	colCur  [nTabs]int            // its column, among those shown
 	mouse   bool                  // the mouse is captured, for dragging headers
-	drag    dragState
+
+	every       [nTabs]time.Duration // each tab's poll interval (0: on demand)
+	detailEvery time.Duration
+	theme       string // "dark", "light" or "" (follow the terminal)
+	loadMeter   bool
+	loadLevels  [3]float64
+	drag        dragState
 
 	memos *[nTabs]rowMemo // each tab's filtered, sorted rows (shared by copies)
 
@@ -107,8 +121,25 @@ type Model struct {
 
 // New is the monitor reading through o.Runner.
 func New(o Options) Model {
-	return Model{runner: o.Runner, me: o.Me, mode: o.Mode, now: time.Now(), width: 100, height: 30,
-		histWho: o.Me, histHours: histWindows[0], mouse: o.Mouse, memos: new([nTabs]rowMemo)}
+	m := Model{runner: o.Runner, me: o.Me, mode: o.Mode, now: time.Now(), width: 100, height: 30,
+		histWho: o.Me, histHours: histWindows[0], mouse: o.Mouse, memos: new([nTabs]rowMemo),
+		every: pollEvery, detailEvery: detailEvery, loadMeter: o.LoadMeter, loadLevels: defaultLoadLevels}
+	for t, d := range map[tab]time.Duration{queueTab: o.QueueEvery, nodesTab: o.NodesEvery, priorityTab: o.PriorityEvery} {
+		if d > 0 {
+			m.every[t] = d
+		}
+	}
+	if o.JobEvery > 0 {
+		m.detailEvery = o.JobEvery
+	}
+	if o.LoadLevels != [3]float64{} {
+		m.loadLevels = o.LoadLevels
+	}
+	if o.Theme == "dark" || o.Theme == "light" {
+		m.theme, m.light = o.Theme, o.Theme == "light"
+		applyTheme(!m.light, true)
+	}
+	return m
 }
 
 type (
@@ -227,8 +258,8 @@ func (m *Model) done(t tab, err error) bool {
 		f.fails++
 		f.err = err.Error()
 		f.next = never
-		if pollEvery[t] > 0 {
-			f.next = m.now.Add(backoff(pollEvery[t], f.fails))
+		if m.every[t] > 0 {
+			f.next = m.now.Add(backoff(m.every[t], f.fails))
 		}
 		return false
 	}
@@ -238,8 +269,8 @@ func (m *Model) done(t tab, err error) bool {
 	}
 	f.at = m.now
 	f.next = never
-	if pollEvery[t] > 0 {
-		f.next = m.now.Add(pollEvery[t])
+	if m.every[t] > 0 {
+		f.next = m.now.Add(m.every[t])
 	}
 	return true
 }
@@ -270,7 +301,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
-		m.light = !msg.IsDark()
+		if m.theme == "" {
+			m.light = !msg.IsDark()
+		}
 		applyTheme(!m.light, !m.plain)
 	case tea.ColorProfileMsg:
 		m.plain = !richProfile(msg.Profile)
@@ -641,9 +674,9 @@ func (m Model) statusBar() string {
 	if m.mode != "" {
 		parts = append(parts, accentSty.Render(m.mode))
 	}
-	every := pollEvery[m.tab]
+	every := m.every[m.tab]
 	if m.tab == queueTab && m.detail.open {
-		every = detailEvery
+		every = m.detailEvery
 	}
 	switch {
 	case f.busy:
