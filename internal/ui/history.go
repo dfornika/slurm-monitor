@@ -49,7 +49,7 @@ func idNum(s string) int64 {
 
 // shownHist are the finished jobs that match the filter, sorted. (sacct
 // already chose the user; with replayed fixtures it may not have.)
-func (m Model) shownHist() []slurm.HistJob {
+func (m Model) computeHist() []slurm.HistJob {
 	var out []slurm.HistJob
 	for _, j := range m.hist {
 		if !j.Finished() || m.histWho != "" && j.User != m.histWho {

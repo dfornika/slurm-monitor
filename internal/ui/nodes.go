@@ -77,7 +77,7 @@ var nodeSorts = []struct {
 	{"load", func(a, b slurm.Node) int { return cmp.Or(cmp.Compare(b.Load, a.Load), natural(a.Name, b.Name)) }},
 }
 
-func (m Model) shownNodes() []slurm.Node {
+func (m Model) computeNodes() []slurm.Node {
 	var out []slurm.Node
 	for _, n := range m.nodes {
 		if matches(m.query, n.Name, n.State, strings.Join(n.Partitions, ","), n.Gres, n.Features, n.Reason) {

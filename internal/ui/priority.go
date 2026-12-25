@@ -27,7 +27,7 @@ var prioSorts = []struct {
 	}},
 }
 
-func (m Model) shownPrios() []slurm.Prio {
+func (m Model) computePrios() []slurm.Prio {
 	byID := m.jobByID()
 	var out []slurm.Prio
 	for _, p := range m.prios {

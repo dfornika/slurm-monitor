@@ -97,6 +97,8 @@ type Model struct {
 	mouse   bool                  // the mouse is captured, for dragging headers
 	drag    dragState
 
+	memos *[nTabs]rowMemo // each tab's filtered, sorted rows (shared by copies)
+
 	sized         bool // the terminal's size is known
 	width, height int
 	now           time.Time
@@ -106,7 +108,7 @@ type Model struct {
 // New is the monitor reading through o.Runner.
 func New(o Options) Model {
 	return Model{runner: o.Runner, me: o.Me, mode: o.Mode, now: time.Now(), width: 100, height: 30,
-		histWho: o.Me, histHours: histWindows[0], mouse: o.Mouse}
+		histWho: o.Me, histHours: histWindows[0], mouse: o.Mouse, memos: new([nTabs]rowMemo)}
 }
 
 type (
@@ -505,36 +507,11 @@ func (m Model) sortCount() int {
 }
 
 // rowCount, keyAt: the shown tab's rows after filtering and sorting.
-func (m Model) rowCount() int {
-	switch m.tab {
-	case queueTab:
-		return len(m.shownJobs())
-	case nodesTab:
-		return len(m.shownNodes())
-	case historyTab:
-		return len(m.shownHist())
-	}
-	return len(m.shownPrios())
-}
+func (m Model) rowCount() int { return len(m.memo(m.tab).keys) }
 
 func (m Model) keyAt(i int) string {
-	switch m.tab {
-	case queueTab:
-		if js := m.shownJobs(); i >= 0 && i < len(js) {
-			return js[i].ID
-		}
-	case nodesTab:
-		if ns := m.shownNodes(); i >= 0 && i < len(ns) {
-			return ns[i].Name
-		}
-	case historyTab:
-		if hs := m.shownHist(); i >= 0 && i < len(hs) {
-			return hs[i].ID
-		}
-	case priorityTab:
-		if ps := m.shownPrios(); i >= 0 && i < len(ps) {
-			return ps[i].ID + "/" + ps[i].Partition
-		}
+	if ks := m.memo(m.tab).keys; i >= 0 && i < len(ks) {
+		return ks[i]
 	}
 	return ""
 }
@@ -542,16 +519,13 @@ func (m Model) keyAt(i int) string {
 // cursor is the selected row: the selected item where it is now, else the
 // row at its last position.
 func (m Model) cursor() int {
-	n := m.rowCount()
+	r := m.memo(m.tab)
+	n := len(r.keys)
 	if n == 0 {
 		return 0
 	}
-	if k := m.selKey[m.tab]; k != "" {
-		for i := 0; i < n; i++ {
-			if m.keyAt(i) == k {
-				return i
-			}
-		}
+	if i, ok := r.index[m.selKey[m.tab]]; ok && m.selKey[m.tab] != "" {
+		return i
 	}
 	return min(max(0, m.selIdx[m.tab]), n-1)
 }
