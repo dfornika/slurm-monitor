@@ -21,6 +21,7 @@ type SnapshotOptions struct {
 	Sort          int    // index into the tab's sort orders
 	Select        int    // the selected row
 	Detail        bool   // Queue: open the selected job's details
+	DetailMax     bool   // with Detail: in the whole pane, not a panel
 	Log           string // with Detail: "stdout" or "stderr"
 	Help, Picker  bool   // show the help or the user picker
 	Light         bool   // the theme for a light background
@@ -101,7 +102,7 @@ func Snapshot(r slurm.Runner, o SnapshotOptions) string {
 		m = m.openPicker()
 	}
 	if o.Detail && m.tab == queueTab {
-		m.detail = detailState{open: true, id: m.keyAt(m.cursor())}
+		m.detail, m.detailMax = detailState{open: true, id: m.keyAt(m.cursor())}, o.DetailMax
 		m.gotJob(m.fetchJob(m.detail.id)().(jobMsg))
 		if o.Log != "" {
 			m.detail.log = o.Log

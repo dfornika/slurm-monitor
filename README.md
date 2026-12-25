@@ -29,7 +29,9 @@ artifact of each run), which can be copied to the cluster as it is.
 | `↑`/`↓`, `j`/`k`, `pgup`/`pgdn`, `g`/`G` | move the selection |
 | `m` | Queue, History: my jobs only, or everyone's |
 | `u` | Queue, History: pick a user whose jobs to show |
-| `enter` | Queue: the selected job's details (`esc` back) |
+| `enter`, `d` | Queue: the selected job's details, in a panel (again, or `esc`: close it) |
+| `J`, `K` | job details: scroll them |
+| `z` | job details: the whole pane, or back to a panel |
 | `l`, `e` | job details: the end of the job's stdout, stderr |
 | `+`, `-` | History: a longer or shorter time window |
 | `i` | Efficiency: import a Nextflow run (a path) |
@@ -49,9 +51,14 @@ array task), user, partition, name, state, time used and limit, nodes, CPUs,
 memory requested, and why a pending job waits or where a running one runs.
 By default running jobs come first, then pending ones by priority.
 
-**Job details** (`enter` on a Queue row) are the job's `scontrol show job`:
-state and reason, dependency, times, resources (TRES, memory, nodes), work
-directory, command and output files. `l` and `e` show the end of its stdout
+**Job details** (`enter` or `d` on a Queue row) are the job's `scontrol
+show job`: state and reason, dependency, times, resources (TRES, memory,
+nodes), work directory, command and output files. They show in a panel
+under the queue, a third of the screen's height, which follows the
+selected job: move through the queue and the panel shows each job you stop
+on. `J`/`K` (or the wheel over the panel) scroll it, and `z` gives the
+details the whole pane, and back. On a terminal too short for both, the
+details take the whole pane. `l` and `e` show the end of its stdout
 and stderr files (the last 256 KB, reread every 3 s) when they can be read
 from where slurm-monitor runs, as you; a file on a node's local disk cannot.
 

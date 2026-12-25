@@ -25,7 +25,7 @@ type dragState struct {
 // tableShown: the shown tab's table is on screen (not help, the picker or
 // a job's details).
 func (m Model) tableShown() bool {
-	return !m.help && !m.picking && !(m.tab == queueTab && m.detail.open)
+	return !m.help && !m.picking && !m.full()
 }
 
 // columnAt is the index of the shown column at screen column x (the space
@@ -123,7 +123,8 @@ func (m *Model) wheel(ms tea.Mouse) {
 	if m.help || m.picking {
 		return
 	}
-	if m.tab == queueTab && m.detail.open {
+	// over the panel (below the queue's pane, which starts under the tab bar)
+	if m.full() || m.split() && ms.Y >= 1+m.mainH() {
 		m.detail.scroll = max(0, m.detail.scroll+step*m.scrollDir())
 		return
 	}
