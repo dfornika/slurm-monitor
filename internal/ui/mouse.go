@@ -50,11 +50,22 @@ func flexIndex(cols []column) int {
 	return 0
 }
 
-// mouseClick: on a column heading, start dragging the boundary on its left
+// mouseClick: on a tab in the top line, open it; on a column heading, start dragging the boundary on its left
 // (the column to the left resizes; the first column resizes itself); on a
 // row, select it.
 func (m Model) mouseClick(ms tea.Mouse) (tea.Model, tea.Cmd) {
-	if ms.Button != tea.MouseLeft || !m.tableShown() {
+	if ms.Button != tea.MouseLeft {
+		return m, nil
+	}
+	if ms.Y == 0 && !m.picking && !m.searching {
+		if t := tabAt(ms.X); t >= 0 {
+			m.help = false
+			cmd := m.switchTab(t)
+			return m, cmd
+		}
+		return m, nil
+	}
+	if !m.tableShown() {
 		return m, nil
 	}
 	if ms.Y == headingY {

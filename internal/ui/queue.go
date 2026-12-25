@@ -205,7 +205,7 @@ func (m Model) emptyNote(t tab) string {
 	case t == historyTab:
 		return fmt.Sprintf("no finished jobs in the last %s", windowText(m.histHours))
 	case t == priorityTab:
-		return "no pending jobs"
+		return "no jobs are pending right now, so there is nothing to rank"
 	}
 	return "no nodes"
 }

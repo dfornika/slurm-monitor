@@ -24,7 +24,7 @@ artifact of each run), which can be copied to the cluster as it is.
 
 | Key | |
 |---|---|
-| `tab`, `1`-`4` | Queue / Nodes / History / Priority |
+| `tab`, `1`-`4` | Queue / Nodes / History / Priority (or click the tab) |
 | `↑`/`↓`, `j`/`k`, `pgup`/`pgdn`, `g`/`G` | move the selection |
 | `m` | Queue, History: my jobs only, or everyone's |
 | `u` | Queue, History: pick a user whose jobs to show |
@@ -54,7 +54,10 @@ from where slurm-monitor runs, as you; a file on a node's local disk cannot.
 **History** shows finished jobs from `sacct`: your own by default (`m` for
 everyone's, `u` for one user), over the last 24 hours (`+` widens it to
 3, 7 or 30 days). It shows state, exit code, elapsed and CPU time, CPUs,
-memory requested and the largest MaxRSS of any of the job's steps. It runs
+memory requested (`16G/node`, `500M/cpu`) and the largest MaxRSS of any of
+the job's steps. sacct reports CPU time and MaxRSS only where the cluster
+gathers job accounting (`JobAcctGatherType` other than `jobacct_gather/none`);
+without it they show as `-` and blank, and the tab's title says so. It runs
 when the tab is opened and on `r`, not on a timer. Without job accounting
 (slurmdbd), the tab shows sacct's error instead.
 
@@ -91,8 +94,8 @@ allocated, GRES, and the reason a node is down or drained.
   from the columns to its right. `=` fits the columns to what they hold
   (once: widths do not follow the data), and `=` again goes back. Widths
   change only when you change them or the terminal is resized.
-- **The mouse** is captured for dragging headings, clicking rows and the
-  wheel, using standard SGR mouse reporting. Inside tmux this needs tmux's
+- **The mouse** is captured for clicking tabs and rows, dragging headings
+  and the wheel, using standard SGR mouse reporting. Inside tmux this needs tmux's
   `mouse on`. To select text while it is on, hold Shift in most terminals;
   `M` (or `--no-mouse`) leaves the mouse to the terminal.
 
