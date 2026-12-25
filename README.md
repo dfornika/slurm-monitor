@@ -36,6 +36,8 @@ artifact of each run), which can be copied to the cluster as it is.
 | `+`, `-` | History: a longer or shorter time window |
 | `i` | Efficiency: import a Nextflow run (a path) |
 | `I` | Efficiency: import every path imported before again |
+| `R` | Efficiency: the runs imported; pick one (or a pipeline's) to show only it |
+| `+`, `-` | Efficiency: a longer or shorter time window |
 | `h` | Efficiency: import the work dirs of History's jobs |
 | `enter`, `esc` | Efficiency: a process's tasks, and back |
 | `/` | filter the rows by text (`enter` keeps it, `esc` clears it) |
@@ -109,6 +111,32 @@ completes a path (twice: lists what fits), `~` is your home directory, a
 paste works, ↑/↓ go through the paths imported before (it starts on the
 latest), and ctrl+u clears it.
 
+**Runs.** A launch dir (where `nextflow run` was started) keeps a line per
+run in `.nextflow/history`: when it started, how long it took, its name
+(`stupefied_celsius`), OK or ERR, the session (one session is shared by a
+run and the `-resume` runs after it) and the command, from which the
+pipeline is read. Importing a launch dir, or a trace report or task dir in
+one, keeps its runs and links each task to the run that executed it, in
+this order of trust:
+
+1. the run's own log (`.nextflow.log`, and `.log.1` to `.9` for the runs
+   before it), which says which tasks it submitted;
+2. a trace report named for the run's start (`execution_trace_2026-12-25_10-25-41.txt`,
+   as nf-core names them), for its tasks that were not `CACHED`;
+3. otherwise, the run that was running when the task was submitted. A link
+   made this way is shown with `~` before the run, and the tab's title
+   counts them.
+
+A task a `-resume` run took from an earlier one stays with the run that ran
+it, and a later `CACHED` line does not change what is known of it. Nextflow
+keeps ten logs, so the oldest runs of a busy launch dir are linked by time.
+
+The tab counts the tasks of the last 30 days (`efficiency.days`; `+` and
+`-` step through 7, 30, 90 and 365 days and all time). `R` lists the runs
+imported, each with its tasks; `enter` on one shows only its tasks, and
+on `all` everything again. When runs of more than one pipeline are
+imported, each pipeline gets a line too, for all its runs.
+
 The cache is one SQLite file, `~/.local/share/slurm-monitor/cache.db`
 (under `$XDG_DATA_HOME` when that is set), or `--db PATH`. As home
 directories are often on NFS, it uses SQLite's rollback journal, not WAL
@@ -165,6 +193,9 @@ history = "10m"   # collect only: sacct for every user's jobs
 # where the snapshots go; unset, ~/.local/share/slurm-monitor/snapshots
 # dir = "/shared/lab/slurm-monitor"
 history_hours = 24   # the history snapshot's window
+
+[efficiency]
+days = 30   # the time window it starts with; 0 for all time
 
 [nodes]
 # LOAD as a meter of load per CPU, beside the number

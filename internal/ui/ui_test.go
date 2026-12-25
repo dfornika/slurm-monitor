@@ -500,7 +500,7 @@ func withCache(t *testing.T) Model {
 	if _, err := Import(db, slurm.DemoFiles(), slurm.DemoRun); err != nil {
 		t.Fatal(err)
 	}
-	m := New(Options{Runner: slurm.Demo(), Me: slurm.DemoUser, Cache: db, Files: slurm.DemoFiles()})
+	m := New(Options{Runner: slurm.Demo(), Me: slurm.DemoUser, Cache: db, Files: slurm.DemoFiles(), EffDays: -1})
 	m.width, m.height, m.sized = 150, 30, true
 	next, _ := m.Update(press("5"))
 	m = next.(Model)

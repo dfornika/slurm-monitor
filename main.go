@@ -91,7 +91,10 @@ func main() {
 
 	o := ui.Options{Me: currentUser(), Mouse: conf.Mouse, Theme: conf.Theme, Cache: cmp.Or(*db, conf.DB, cache.DefaultPath()),
 		QueueEvery: conf.Poll.Queue, NodesEvery: conf.Poll.Nodes, PriorityEvery: conf.Poll.Priority, JobEvery: conf.Poll.Job,
-		LoadMeter: conf.Nodes.LoadMeter, LoadLevels: [3]float64(conf.Nodes.LoadLevels)}
+		LoadMeter: conf.Nodes.LoadMeter, LoadLevels: [3]float64(conf.Nodes.LoadLevels), EffDays: conf.Efficiency.Days}
+	if o.EffDays == 0 {
+		o.EffDays = -1 // all time
+	}
 	if set["from"] {
 		conf.From = *from
 	}
@@ -121,6 +124,7 @@ func main() {
 		}
 		defer os.RemoveAll(dir)
 		o.Cache, o.Files = filepath.Join(dir, "cache.db"), slurm.DemoFiles()
+		o.EffDays = -1 // the made-up run is from a fixed day
 		if _, err := importInto(o.Cache, o.Files, slurm.DemoRun); err != nil {
 			fail(err)
 		}

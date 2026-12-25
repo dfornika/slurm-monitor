@@ -32,7 +32,8 @@ func (m Model) memoKey(t tab) string {
 	case historyTab:
 		return fmt.Sprintf("%p/%d|%s|%s|%d", m.hist, len(m.hist), m.histWho, m.query, m.sorts[t])
 	case effTab:
-		return fmt.Sprintf("%p/%d|%s|%s|%d", m.eff, len(m.eff), m.effProc, m.query, m.sorts[t])
+		return fmt.Sprintf("%p/%d|%s|%s|%d|%d|%v|%p/%d|%s", m.eff, len(m.eff), m.effProc, m.query, m.sorts[t],
+			m.effDays, m.effScope, m.runs, len(m.runs), m.now.Format("2006-01-02"))
 	}
 	return fmt.Sprintf("%p/%d|%p/%d|%s|%d", m.prios, len(m.prios), m.jobs, len(m.jobs), m.query, m.sorts[t])
 }

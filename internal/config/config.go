@@ -21,13 +21,19 @@ const MinPoll = 5 * time.Second
 // Config holds the settings. Load fills in defaults for what the file leaves
 // out.
 type Config struct {
-	Mouse   bool    `toml:"mouse"`
-	Theme   string  `toml:"theme"` // auto, dark or light
-	DB      string  `toml:"db"`    // the cache file, or "" for the usual place
-	From    string  `toml:"from"`  // views: show collect's snapshots in this directory
-	Poll    Poll    `toml:"poll"`
-	Nodes   Nodes   `toml:"nodes"`
-	Collect Collect `toml:"collect"`
+	Mouse      bool       `toml:"mouse"`
+	Theme      string     `toml:"theme"` // auto, dark or light
+	DB         string     `toml:"db"`    // the cache file, or "" for the usual place
+	From       string     `toml:"from"`  // views: show collect's snapshots in this directory
+	Poll       Poll       `toml:"poll"`
+	Nodes      Nodes      `toml:"nodes"`
+	Collect    Collect    `toml:"collect"`
+	Efficiency Efficiency `toml:"efficiency"`
+}
+
+// Efficiency are the Efficiency tab's settings.
+type Efficiency struct {
+	Days int `toml:"days"` // the window it starts with, in days; 0 for all time
 }
 
 // Collect are `slurm-monitor collect`'s settings (it polls at Poll's
@@ -61,8 +67,9 @@ func Default() Config {
 		Theme: "auto",
 		Poll: Poll{Queue: 15 * time.Second, Nodes: 30 * time.Second, Priority: 5 * time.Minute, Job: 15 * time.Second,
 			History: 10 * time.Minute},
-		Collect: Collect{HistoryHours: 24},
-		Nodes:   Nodes{LoadMeter: true, LoadLevels: []float64{0.7, 0.9, 1.0}},
+		Collect:    Collect{HistoryHours: 24},
+		Efficiency: Efficiency{Days: 30},
+		Nodes:      Nodes{LoadMeter: true, LoadLevels: []float64{0.7, 0.9, 1.0}},
 	}
 }
 
@@ -142,6 +149,9 @@ func (c Config) check() error {
 	}
 	if h := c.Collect.HistoryHours; h < 1 || h > 24*31 {
 		return fmt.Errorf("collect.history_hours = %d: give 1 to 744", h)
+	}
+	if c.Efficiency.Days < 0 {
+		return fmt.Errorf("efficiency.days = %d: give 0 (all time) or more", c.Efficiency.Days)
 	}
 	l := c.Nodes.LoadLevels
 	if len(l) != 3 || !(0 < l[0] && l[0] <= l[1] && l[1] <= l[2]) {

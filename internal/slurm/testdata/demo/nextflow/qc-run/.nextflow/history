@@ -1,0 +1,2 @@
+2026-12-24 21:00:00	30m 5s	tender_curie	ERR	9d3e7b1a52c64f08a1e2b3c4d5e6f708	3f1c8a52-6d0e-4b7a-9c21-5e8f0a7b2d64	nextflow run /opt/pipelines/qc-pipeline -profile cluster --input samples.csv --outdir results
+2026-12-24 21:31:00	24m 40s	brave_hopper	OK	9d3e7b1a52c64f08a1e2b3c4d5e6f708	3f1c8a52-6d0e-4b7a-9c21-5e8f0a7b2d64	nextflow run /opt/pipelines/qc-pipeline -profile cluster --input samples.csv --outdir results -resume

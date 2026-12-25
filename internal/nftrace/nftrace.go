@@ -43,6 +43,9 @@ type Task struct {
 	PeakVMem int64
 	ReqCPUs  int
 	ReqMem   int64 // bytes
+
+	Run    string // the run that executed it, if known (see Runs)
+	RunHow string // how that is known: LinkLog, LinkTrace or LinkTime
 }
 
 // Process is a task's process, without its tag or Nextflow's job-name

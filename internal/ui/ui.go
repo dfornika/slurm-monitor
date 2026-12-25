@@ -59,13 +59,14 @@ type feed struct {
 
 // Options configure New.
 type Options struct {
-	Runner slurm.Runner
-	Me     string // the user whose jobs "my jobs" shows
-	Mode   string // shown in the status bar ("demo", "fixtures"), or ""
-	Mouse  bool   // capture the mouse (dragging column headers, the wheel)
-	Cache  string // the cache file (Efficiency)
-	From   string // a directory of collect's snapshots to show, instead of running Slurm's commands
-	Files  fs.FS  // where imports read paths from: the file system, as this user
+	Runner  slurm.Runner
+	Me      string // the user whose jobs "my jobs" shows
+	Mode    string // shown in the status bar ("demo", "fixtures"), or ""
+	Mouse   bool   // capture the mouse (dragging column headers, the wheel)
+	Cache   string // the cache file (Efficiency)
+	EffDays int    // Efficiency's window in days: 0 for 30, -1 for all time
+	From    string // a directory of collect's snapshots to show, instead of running Slurm's commands
+	Files   fs.FS  // where imports read paths from: the file system, as this user
 
 	// How often Queue, Nodes and Priority, and an open job's details, are
 	// polled while shown; zero for the usual.
@@ -142,8 +143,13 @@ type Model struct {
 	importPick int            // which of sources the prompt shows (-1: none)
 	importHint []string       // Tab's matches, when it could not choose
 	sources    []cache.Source // the paths imported, the latest first
-	effNote    string         // what the last import did
-	effBusy    bool           // an import is running
+	runs       []cache.Run    // the Nextflow runs imported, the latest first
+	effDays    int            // Efficiency: the window, in days (0: all time)
+	effScope   effScope       // Efficiency: one run, a pipeline's runs, or all
+	runsOpen   bool           // Efficiency: the runs list (R)
+	runsCur    int
+	effNote    string // what the last import did
+	effBusy    bool   // an import is running
 
 	sized         bool // the terminal's size is known
 	width, height int
@@ -164,6 +170,12 @@ func New(o Options) Model {
 	}
 	if o.JobEvery > 0 {
 		m.detailEvery = o.JobEvery
+	}
+	m.effDays = defaultEffDays
+	if o.EffDays > 0 {
+		m.effDays = o.EffDays
+	} else if o.EffDays < 0 {
+		m.effDays = 0
 	}
 	if o.From != "" {
 		m.from = o.From
@@ -385,7 +397,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case effMsg:
 		m.now = time.Now()
 		if m.done(effTab, msg.err) {
-			m.eff, m.sources = msg.tasks, msg.sources
+			m.eff, m.sources, m.runs = msg.tasks, msg.sources, msg.runs
 		}
 	case importMsg:
 		m.effBusy = false
@@ -869,10 +881,12 @@ func (m Model) keysLine() string {
 		return dim.Render("↑/↓ scroll · l stdout · e stderr · z panel · r refresh · esc back · q quit")
 	case m.tab == queueTab:
 		return dim.Render("↑/↓ move · enter details · m my jobs · u user · / filter · s sort · r refresh · = fit · tab next · ? help · q quit")
+	case m.tab == effTab && m.runsOpen:
+		return dim.Render("↑/↓ move · enter show only it · esc back · q quit")
 	case m.tab == effTab && m.effProc != "":
-		return dim.Render("↑/↓ move · esc back to processes · / filter · i import · I import all again · h History's jobs · r reread · q quit")
+		return dim.Render("↑/↓ move · esc back to processes · R runs · +/- window · / filter · i import · I import all again · r reread · q quit")
 	case m.tab == effTab:
-		return dim.Render("↑/↓ move · enter tasks · i import a Nextflow run · I import all again · h History's jobs · / filter · s sort · r reread · q quit")
+		return dim.Render("↑/↓ move · enter tasks · R runs · +/- window · i import · I import all again · h History's jobs · / filter · s sort · r reread · q quit")
 	case m.tab == historyTab:
 		return dim.Render("↑/↓ move · m my jobs · u user · +/- time window · / filter · s sort · r refresh · ? help · q quit")
 	}
@@ -897,6 +911,8 @@ var helpText = strings.Join([]string{
 	"               tasks of runs still going); r only reads the cache again",
 	"               (in the prompt: tab completes, ↑/↓ earlier paths, paste works)",
 	"enter, esc     Efficiency: a process's tasks, and back",
+	"R              Efficiency: the runs imported (enter: show only that run's tasks)",
+	"+, -           Efficiency: a longer or shorter time window (7 days to all time)",
 	"esc            clear the filter (and on Queue, the user)",
 	"[ ], < >       pick a column, make it narrower or wider",
 	"=              fit the columns to what they hold (again: as they were)",
