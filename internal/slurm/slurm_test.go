@@ -113,6 +113,21 @@ func TestDemo(t *testing.T) {
 	if err != nil || len(nodes) != 16 {
 		t.Fatalf("%d nodes, %v", len(nodes), err)
 	}
+	b, _ = r.Run(context.Background(), JobCmd("48107"))
+	if rec := JobRecord(ParseOneliner(b), "48107"); rec.Get("StdOut") == "" {
+		t.Errorf("no StdOut for 48107: %v", rec)
+	}
+	b, _ = r.Run(context.Background(), HistoryCmd("alice", 24))
+	if hist, err := ParseHistory(b); err != nil || len(hist) < 40 {
+		t.Errorf("%d history jobs, %v", len(hist), err)
+	}
+	b, _ = r.Run(context.Background(), PriorityCmd)
+	if ps, err := ParsePriority(b); err != nil || len(ps) != 15 {
+		t.Errorf("%d priorities, %v", len(ps), err)
+	}
+	if out, err := r.Tail("/home/alice/projects/assemble_ecoli/slurm-48107.out", 1<<20); err != nil || len(out) == 0 {
+		t.Errorf("demo log: %d bytes, %v", len(out), err)
+	}
 	b, _ = r.Run(context.Background(), VersionCmd)
 	if v := ParseVersion(b); v != "20.11.8" {
 		t.Errorf("version %q", v)
@@ -127,7 +142,7 @@ func TestCaptureScriptMatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := string(b)
-	for _, c := range []Cmd{VersionCmd, QueueCmd, NodesCmd} {
+	for _, c := range []Cmd{VersionCmd, QueueCmd, NodesCmd, JobCmd(""), HistoryCmd("", 24), PriorityCmd} {
 		var args []string
 		for _, a := range c.Args {
 			if strings.ContainsAny(a, "|,") {
@@ -155,5 +170,69 @@ func TestExecRunner(t *testing.T) {
 	_, err = ExecRunner{Timeout: 50 * time.Millisecond}.Run(context.Background(), Cmd{Name: "sleep", Args: []string{"5"}})
 	if err == nil || !strings.Contains(err.Error(), "no answer after") {
 		t.Errorf("timeout: %v", err)
+	}
+}
+
+func TestParseHistory(t *testing.T) {
+	in := "100|100|COMPLETED|0:0|alice|lab|cpu|2026-12-25T08:00:00|2026-12-25T08:01:00|2026-12-25T09:01:00|01:00:00|00:00:00|4|1|8Gn||node01|qc|run\n" +
+		"100.batch|100.batch|COMPLETED|0:0||lab||2026-12-25T08:00:00|2026-12-25T08:01:00|2026-12-25T09:01:00|01:00:00|01:30:00.500|4|1|8Gn|2048K|node01|batch\n" +
+		"100.0|100.0|COMPLETED|0:0||lab||2026-12-25T08:00:00|2026-12-25T08:01:00|2026-12-25T09:01:00|01:00:00|30:00.250|4|1|8Gn|1.5G|node01|bwa\n" +
+		"101|200_3|CANCELLED by 1001|0:15|bob|lab|gpu|2026-12-25T08:00:00|None|2026-12-25T08:10:00|00:00:00|00:00:00|8|1|2Gc||None assigned|x\n" +
+		"102|102|RUNNING|0:0|bob|lab|gpu|2026-12-25T08:00:00|2026-12-25T08:00:00|Unknown|1-02:00:00|00:00:00|8|1|2Gc||gpu01|y\n"
+	jobs, err := ParseHistory([]byte(in))
+	if err != nil || len(jobs) != 3 {
+		t.Fatalf("%d jobs, %v", len(jobs), err)
+	}
+	a, b, c := jobs[0], jobs[1], jobs[2]
+	if a.Name != "qc|run" || a.MaxRSS != 3<<29 || a.TotalCPU != 2*time.Hour || a.Elapsed != time.Hour || !a.Finished() {
+		t.Errorf("job a: %+v", a)
+	}
+	if b.DisplayID != "200_3" || b.BaseState() != "CANCELLED" || b.MaxRSS != -1 || !b.Start.IsZero() || b.NodeList != "None assigned" {
+		t.Errorf("job b: %+v", b)
+	}
+	if c.Finished() || c.Elapsed != 26*time.Hour {
+		t.Errorf("job c: %+v", c)
+	}
+}
+
+func TestSize(t *testing.T) {
+	for in, want := range map[string]int64{"": -1, "0": 0, "2048K": 2 << 20, "1.5G": 3 << 29, "12M": 12 << 20, "x": -1} {
+		if got := Size(in); got != want {
+			t.Errorf("Size(%q) = %d, want %d", in, got, want)
+		}
+	}
+}
+
+func TestParsePriority(t *testing.T) {
+	ps, err := ParsePriority([]byte("48200|cpu|carol|6120|947|0|0|887|4285|0|cpu=532,mem=354\n"))
+	if err != nil || len(ps) != 1 {
+		t.Fatalf("%v, %v", ps, err)
+	}
+	if p := ps[0]; p.ID != "48200" || p.Priority != 6120 || p.Age != 947 || p.PartPrio != 4285 || p.TRES != "cpu=532,mem=354" {
+		t.Errorf("%+v", p)
+	}
+}
+
+func TestJobRecord(t *testing.T) {
+	recs := ParseOneliner([]byte("JobId=200 ArrayJobId=200 ArrayTaskId=5-9 JobName=a\nJobId=201 ArrayJobId=200 ArrayTaskId=1 JobName=a\n"))
+	if r := JobRecord(recs, "201"); r.Get("ArrayTaskId") != "1" {
+		t.Errorf("got %v", r)
+	}
+	if JobRecord(recs, "999") != nil {
+		t.Error("found a job that is not there")
+	}
+}
+
+func TestTailFile(t *testing.T) {
+	p := t.TempDir() + "/out"
+	os.WriteFile(p, []byte("one\ntwo\nthree\n"), 0o644)
+	if b, err := tailFile(p, 1<<10); err != nil || string(b) != "one\ntwo\nthree\n" {
+		t.Errorf("%q, %v", b, err)
+	}
+	if b, _ := tailFile(p, 8); string(b) != "three\n" { // the cut line is dropped
+		t.Errorf("tail 8: %q", b)
+	}
+	if _, err := tailFile(p+"-missing", 8); !os.IsNotExist(err) {
+		t.Errorf("missing: %v", err)
 	}
 }

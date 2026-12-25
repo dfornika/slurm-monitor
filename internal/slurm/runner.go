@@ -6,9 +6,11 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -24,7 +26,10 @@ type ExecRunner struct {
 }
 
 func (r ExecRunner) Run(ctx context.Context, c Cmd) ([]byte, error) {
-	t := r.Timeout
+	t := c.Timeout
+	if t == 0 {
+		t = r.Timeout
+	}
 	if t == 0 {
 		t = 30 * time.Second
 	}
@@ -52,6 +57,51 @@ func (r ExecRunner) Run(ctx context.Context, c Cmd) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
+// Tailer reads the end of a job's output file.
+type Tailer interface {
+	Tail(path string, max int64) ([]byte, error)
+}
+
+// Tail reads the last max bytes of the file at path, as this user.
+func (ExecRunner) Tail(path string, max int64) ([]byte, error) {
+	return tailFile(path, max)
+}
+
+func tailFile(path string, max int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if st.IsDir() {
+		return nil, fmt.Errorf("%s is a directory", path)
+	}
+	off := max64(0, st.Size()-max)
+	b := make([]byte, st.Size()-off)
+	n, err := f.ReadAt(b, off)
+	if err != nil && n < len(b) && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	b = b[:n]
+	if off > 0 { // drop the partial first line
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
+			b = b[i+1:]
+		}
+	}
+	return b, nil
+}
+
+func max64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
 // FakeRunner answers each command with its fixture file from FS (as saved by
 // scripts/capture-fixtures.sh), for the demo and for tests.
 type FakeRunner struct {
@@ -64,6 +114,18 @@ func (r FakeRunner) Run(_ context.Context, c Cmd) ([]byte, error) {
 		return nil, fmt.Errorf("%s: no fixture %s", c.Name, c.Fixture)
 	}
 	return b, err
+}
+
+// Tail reads logs/<the path's base name> from FS.
+func (r FakeRunner) Tail(path string, max int64) ([]byte, error) {
+	b, err := fs.ReadFile(r.FS, "logs/"+filepath.Base(path))
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, fs.ErrNotExist)
+	}
+	if int64(len(b)) > max {
+		b = b[int64(len(b))-max:]
+	}
+	return b, nil
 }
 
 //go:embed testdata/demo

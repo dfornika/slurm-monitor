@@ -84,7 +84,7 @@ func (m Model) shownNodes() []slurm.Node {
 			out = append(out, n)
 		}
 	}
-	slices.SortStableFunc(out, nodeSorts[m.nodeSort].cmp)
+	slices.SortStableFunc(out, nodeSorts[m.sorts[nodesTab]].cmp)
 	return out
 }
 
@@ -165,7 +165,7 @@ var nodeColumns = []column{
 
 func (m Model) nodesView(width, rows int) (string, string) {
 	nodes := m.shownNodes()
-	ttl := title.Render("Nodes") + "  " + nodeSummary(nodes) + dim.Render(" · sort: "+nodeSorts[m.nodeSort].name)
+	ttl := title.Render("Nodes") + "  " + nodeSummary(nodes) + dim.Render(" · sort: "+nodeSorts[m.sorts[nodesTab]].name)
 	if m.query != "" {
 		ttl += dim.Render(" · filter: ") + accentSty.Render(m.query)
 	}

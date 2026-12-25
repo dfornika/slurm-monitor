@@ -1,0 +1,141 @@
+AMR screen (synthetic demo log)
+[2026-12-25 06:00:09] done with sample_096
+[2026-12-25 06:00:42] done with sample_076
+[2026-12-25 06:00:56] found 2 AMR genes in sample_035
+[2026-12-25 06:01:11] found 2 AMR genes in sample_075
+[2026-12-25 06:01:46] no hits in sample_030
+[2026-12-25 06:02:23] no hits in sample_086
+[2026-12-25 06:02:52] no hits in sample_028
+[2026-12-25 06:03:14] screening sample_035
+[2026-12-25 06:03:47] done with sample_026
+[2026-12-25 06:04:01] no hits in sample_031
+[2026-12-25 06:04:24] done with sample_019
+[2026-12-25 06:04:53] done with sample_090
+[2026-12-25 06:05:09] done with sample_075
+[2026-12-25 06:05:47] screening sample_062
+[2026-12-25 06:05:54] done with sample_094
+[2026-12-25 06:05:59] done with sample_030
+[2026-12-25 06:06:17] screening sample_028
+[2026-12-25 06:06:36] found 2 AMR genes in sample_025
+[2026-12-25 06:06:55] found 2 AMR genes in sample_024
+[2026-12-25 06:07:00] no hits in sample_022
+[2026-12-25 06:07:05] no hits in sample_024
+[2026-12-25 06:07:35] screening sample_094
+[2026-12-25 06:07:43] screening sample_012
+[2026-12-25 06:08:02] no hits in sample_005
+[2026-12-25 06:08:27] done with sample_075
+[2026-12-25 06:08:51] screening sample_004
+[2026-12-25 06:09:15] no hits in sample_056
+[2026-12-25 06:09:42] done with sample_010
+[2026-12-25 06:09:58] done with sample_051
+[2026-12-25 06:10:09] no hits in sample_016
+[2026-12-25 06:10:29] screening sample_086
+[2026-12-25 06:10:59] screening sample_057
+[2026-12-25 06:11:35] no hits in sample_013
+[2026-12-25 06:12:11] no hits in sample_087
+[2026-12-25 06:12:37] done with sample_038
+[2026-12-25 06:12:56] screening sample_044
+[2026-12-25 06:13:35] screening sample_086
+[2026-12-25 06:14:09] no hits in sample_008
+[2026-12-25 06:14:30] found 2 AMR genes in sample_083
+[2026-12-25 06:14:42] found 2 AMR genes in sample_048
+[2026-12-25 06:15:14] screening sample_014
+[2026-12-25 06:15:52] found 2 AMR genes in sample_043
+[2026-12-25 06:16:21] no hits in sample_083
+[2026-12-25 06:16:35] done with sample_062
+[2026-12-25 06:16:57] found 2 AMR genes in sample_091
+[2026-12-25 06:17:04] screening sample_092
+[2026-12-25 06:17:18] done with sample_046
+[2026-12-25 06:17:27] no hits in sample_035
+[2026-12-25 06:17:54] screening sample_018
+[2026-12-25 06:17:59] done with sample_065
+[2026-12-25 06:18:19] found 2 AMR genes in sample_090
+[2026-12-25 06:18:54] no hits in sample_043
+[2026-12-25 06:19:22] done with sample_070
+[2026-12-25 06:19:29] no hits in sample_064
+[2026-12-25 06:19:39] found 2 AMR genes in sample_035
+[2026-12-25 06:20:19] screening sample_088
+[2026-12-25 06:20:29] screening sample_024
+[2026-12-25 06:20:44] done with sample_086
+[2026-12-25 06:21:12] found 2 AMR genes in sample_076
+[2026-12-25 06:21:24] done with sample_025
+[2026-12-25 06:22:01] found 2 AMR genes in sample_073
+[2026-12-25 06:22:15] found 2 AMR genes in sample_033
+[2026-12-25 06:22:41] no hits in sample_004
+[2026-12-25 06:23:12] done with sample_050
+[2026-12-25 06:23:35] no hits in sample_082
+[2026-12-25 06:24:09] no hits in sample_086
+[2026-12-25 06:24:42] screening sample_077
+[2026-12-25 06:24:57] screening sample_014
+[2026-12-25 06:25:14] done with sample_023
+[2026-12-25 06:25:50] done with sample_026
+[2026-12-25 06:26:05] found 2 AMR genes in sample_005
+[2026-12-25 06:26:40] done with sample_015
+[2026-12-25 06:27:19] no hits in sample_085
+[2026-12-25 06:27:31] found 2 AMR genes in sample_060
+[2026-12-25 06:27:39] screening sample_004
+[2026-12-25 06:28:05] found 2 AMR genes in sample_065
+[2026-12-25 06:28:12] done with sample_069
+[2026-12-25 06:28:16] no hits in sample_042
+[2026-12-25 06:28:40] no hits in sample_089
+[2026-12-25 06:28:51] screening sample_077
+[2026-12-25 06:28:56] screening sample_095
+[2026-12-25 06:29:20] found 2 AMR genes in sample_009
+[2026-12-25 06:29:35] done with sample_090
+[2026-12-25 06:29:52] done with sample_041
+[2026-12-25 06:30:01] screening sample_053
+[2026-12-25 06:30:08] found 2 AMR genes in sample_091
+[2026-12-25 06:30:21] done with sample_064
+[2026-12-25 06:30:54] screening sample_069
+[2026-12-25 06:31:24] found 2 AMR genes in sample_084
+[2026-12-25 06:31:58] no hits in sample_003
+[2026-12-25 06:32:30] done with sample_089
+[2026-12-25 06:32:58] done with sample_024
+[2026-12-25 06:33:30] screening sample_093
+[2026-12-25 06:33:49] no hits in sample_048
+[2026-12-25 06:34:20] no hits in sample_077
+[2026-12-25 06:34:48] found 2 AMR genes in sample_001
+[2026-12-25 06:35:04] no hits in sample_048
+[2026-12-25 06:35:16] done with sample_069
+[2026-12-25 06:35:31] found 2 AMR genes in sample_027
+[2026-12-25 06:35:35] found 2 AMR genes in sample_075
+[2026-12-25 06:36:03] found 2 AMR genes in sample_082
+[2026-12-25 06:36:07] found 2 AMR genes in sample_015
+[2026-12-25 06:36:20] done with sample_063
+[2026-12-25 06:36:34] screening sample_003
+[2026-12-25 06:37:02] done with sample_041
+[2026-12-25 06:37:31] screening sample_091
+[2026-12-25 06:37:37] found 2 AMR genes in sample_052
+[2026-12-25 06:37:42] done with sample_064
+[2026-12-25 06:37:46] found 2 AMR genes in sample_031
+[2026-12-25 06:37:55] done with sample_061
+[2026-12-25 06:38:10] found 2 AMR genes in sample_043
+[2026-12-25 06:38:20] no hits in sample_016
+[2026-12-25 06:38:26] no hits in sample_036
+[2026-12-25 06:38:58] no hits in sample_063
+[2026-12-25 06:39:16] no hits in sample_004
+[2026-12-25 06:39:40] no hits in sample_041
+[2026-12-25 06:39:48] screening sample_088
+[2026-12-25 06:40:18] screening sample_076
+[2026-12-25 06:40:21] screening sample_004
+[2026-12-25 06:40:29] screening sample_022
+[2026-12-25 06:41:04] screening sample_062
+[2026-12-25 06:41:10] found 2 AMR genes in sample_084
+[2026-12-25 06:41:45] no hits in sample_026
+[2026-12-25 06:42:18] no hits in sample_062
+[2026-12-25 06:42:43] screening sample_049
+[2026-12-25 06:43:05] done with sample_012
+[2026-12-25 06:43:26] found 2 AMR genes in sample_053
+[2026-12-25 06:43:36] done with sample_071
+[2026-12-25 06:44:00] done with sample_023
+[2026-12-25 06:44:27] no hits in sample_024
+[2026-12-25 06:44:53] done with sample_057
+[2026-12-25 06:45:10] done with sample_090
+[2026-12-25 06:45:43] no hits in sample_035
+[2026-12-25 06:45:56] done with sample_063
+[2026-12-25 06:46:01] found 2 AMR genes in sample_022
+[2026-12-25 06:46:05] done with sample_012
+[2026-12-25 06:46:14] no hits in sample_031
+[2026-12-25 06:46:20] screening sample_058
+[2026-12-25 06:46:52] no hits in sample_048
+[2026-12-25 06:46:55] screening sample_025

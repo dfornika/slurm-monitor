@@ -13,11 +13,14 @@ type SnapshotOptions struct {
 	Width, Height int
 	Now           time.Time
 	Me, Mode      string
-	Tab           string // "queue" (default) or "nodes"
-	Who           string // queue: one user's jobs
+	Tab           string // queue (default), nodes, history or priority
+	Who           string // Queue, History: one user's jobs; "*" all users
+	Hours         int    // History: the window (default 24)
 	Query         string // filter
 	Sort          int    // index into the tab's sort orders
 	Select        int    // the selected row
+	Detail        bool   // Queue: open the selected job's details
+	Log           string // with Detail: "stdout" or "stderr"
 	Help, Picker  bool   // show the help or the user picker
 	Light         bool   // the theme for a light background
 	Error         string // show this as the tab's command error
@@ -28,40 +31,76 @@ type SnapshotOptions struct {
 func Snapshot(r slurm.Runner, o SnapshotOptions) string {
 	applyTheme(!o.Light, true)
 	m := New(Options{Runner: r, Me: o.Me, Mode: o.Mode})
-	m.width, m.height, m.now = o.Width, o.Height, o.Now
-	if o.Tab == "nodes" {
-		m.tab = nodesTab
+	m.width, m.height, m.now, m.sized = o.Width, o.Height, o.Now, true
+	for t, name := range tabNames {
+		if o.Tab == name || o.Tab == lower(name) {
+			m.tab = tab(t)
+		}
 	}
-	ctx := context.Background()
-	if b, err := r.Run(ctx, slurm.VersionCmd); err == nil {
+	switch o.Who {
+	case "":
+	case "*":
+		m.histWho = ""
+	default:
+		m.queueWho, m.histWho = o.Who, o.Who
+	}
+	if o.Hours > 0 {
+		m.histHours = o.Hours
+	}
+	if b, err := r.Run(context.Background(), slurm.VersionCmd); err == nil {
 		m.version = slurm.ParseVersion(b)
 	}
 	for t := range nTabs {
-		var err error
-		switch t {
-		case queueTab:
-			var b []byte
-			if b, err = r.Run(ctx, slurm.QueueCmd); err == nil {
-				m.jobs, err = slurm.ParseQueue(b)
+		msg := m.fetch(t)()
+		switch msg := msg.(type) {
+		case queueMsg:
+			if m.done(t, msg.err) {
+				m.jobs = msg.jobs
 			}
-		case nodesTab:
-			var b []byte
-			if b, err = r.Run(ctx, slurm.NodesCmd); err == nil {
-				m.nodes, err = slurm.ParseNodes(b)
+		case nodesMsg:
+			if m.done(t, msg.err) {
+				m.nodes = msg.nodes
+			}
+		case histMsg:
+			if m.done(t, msg.err) {
+				m.hist = msg.jobs
+			}
+		case prioMsg:
+			if m.done(t, msg.err) {
+				m.prios = msg.prios
 			}
 		}
-		m.done(t, err)
 	}
 	if o.Error != "" {
 		f := &m.feeds[m.tab]
-		f.err, f.fails, f.next = o.Error, 2, o.Now.Add(backoff(pollEvery[m.tab], 2))
+		f.err, f.fails = o.Error, 2
+		if pollEvery[m.tab] > 0 {
+			f.next = o.Now.Add(backoff(pollEvery[m.tab], 2))
+		}
 	}
-	m.who, m.query, m.help, m.picking = o.Who, o.Query, o.Help, o.Picker
-	if m.tab == queueTab {
-		m.jobSort = o.Sort % len(jobSorts)
-	} else {
-		m.nodeSort = o.Sort % len(nodeSorts)
-	}
+	m.query, m.help = o.Query, o.Help
+	m.sorts[m.tab] = o.Sort % m.sortCount()
 	m.selectRow(o.Select)
+	if o.Picker {
+		m = m.openPicker()
+	}
+	if o.Detail && m.tab == queueTab {
+		m.detail = detailState{open: true, id: m.keyAt(m.cursor())}
+		m.gotJob(m.fetchJob(m.detail.id)().(jobMsg))
+		if o.Log != "" {
+			m.detail.log = o.Log
+			m.gotLog(m.fetchLog()().(logMsg))
+		}
+	}
 	return m.render()
+}
+
+func lower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
 }

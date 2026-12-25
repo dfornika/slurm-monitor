@@ -1,8 +1,9 @@
 # slurm-monitor
 
-A terminal view of a Slurm cluster: the job queue and the nodes. It only
-reads, through the usual client commands (`squeue`, `sinfo`), so any user
-can run it, with no special privileges. Built with
+A terminal view of a Slurm cluster: the job queue, the nodes, finished jobs
+and the priority of pending ones. It only reads, through the usual client
+commands (`squeue`, `sinfo`, `scontrol`, `sacct`, `sprio`), so any user can
+run it, with no special privileges. Built with
 [Bubble Tea](https://github.com/charmbracelet/bubbletea) v2 and
 [Lip Gloss](https://github.com/charmbracelet/lipgloss) v2, following the
 TUI of [fleur](https://github.com/fleur-cwl/fleur).
@@ -23,10 +24,13 @@ artifact of each run), which can be copied to the cluster as it is.
 
 | Key | |
 |---|---|
-| `tab`, `1`, `2` | Queue / Nodes |
+| `tab`, `1`-`4` | Queue / Nodes / History / Priority |
 | `↑`/`↓`, `j`/`k`, `pgup`/`pgdn`, `g`/`G` | move the selection |
-| `m` | Queue: my jobs only, or everyone's again |
-| `u` | Queue: pick a user whose jobs to show |
+| `m` | Queue, History: my jobs only, or everyone's |
+| `u` | Queue, History: pick a user whose jobs to show |
+| `enter` | Queue: the selected job's details (`esc` back) |
+| `l`, `e` | job details: the end of the job's stdout, stderr |
+| `+`, `-` | History: a longer or shorter time window |
 | `/` | filter the rows by text (`enter` keeps it, `esc` clears it) |
 | `s` | change the sort order |
 | `r` | refresh now |
@@ -38,6 +42,25 @@ array task), user, partition, name, state, time used and limit, nodes, CPUs,
 memory requested, and why a pending job waits or where a running one runs.
 By default running jobs come first, then pending ones by priority.
 
+**Job details** (`enter` on a Queue row) are the job's `scontrol show job`:
+state and reason, dependency, times, resources (TRES, memory, nodes), work
+directory, command and output files. `l` and `e` show the end of its stdout
+and stderr files (the last 256 KB, reread every 3 s) when they can be read
+from where slurm-monitor runs, as you; a file on a node's local disk cannot.
+
+**History** shows finished jobs from `sacct`: your own by default (`m` for
+everyone's, `u` for one user), over the last 24 hours (`+` widens it to
+3, 7 or 30 days). It shows state, exit code, elapsed and CPU time, CPUs,
+memory requested and the largest MaxRSS of any of the job's steps. It runs
+when the tab is opened and on `r`, not on a timer. Without job accounting
+(slurmdbd), the tab shows sacct's error instead.
+
+**Priority** shows pending jobs from `sprio`, highest priority first, with
+the weighted factors (age, fair-share, job size, partition, QOS, TRES) that
+add up to it, and the job's name and reason from the queue. It refreshes
+every 5 minutes while shown. sprio needs the multifactor priority plugin;
+without it the tab shows sprio's error.
+
 **Nodes** shows each node once, with all its partitions: state (with
 Slurm's flags, such as `*` for not responding), CPUs allocated, load, memory
 allocated, GRES, and the reason a node is down or drained.
@@ -45,7 +68,8 @@ allocated, GRES, and the reason a node is down or drained.
 ## How it behaves
 
 - **Only the tab on screen is polled**: `squeue` every 15 s while Queue is
-  shown, `sinfo` every 30 s while Nodes is. After a failed command the wait
+  shown, `sinfo` every 30 s while Nodes is, `sprio` every 5 minutes while
+  Priority is; a job's details every 15 s while open. After a failed command the wait
   doubles each time, up to 5 minutes; the error and the next try are shown
   in the status bar, which also gives Slurm's version and the last refresh.
 - **Steady layout.** Column widths come from the terminal's width, not from
@@ -67,6 +91,9 @@ All in `internal/slurm/commands.go`:
 sinfo --version
 squeue --noheader -O 'JobID:|,JobArrayID:|,Partition:|,UserName:|,...,ReasonList:|,Name:|'
 sinfo --noheader -N -O 'NodeList:|,PartitionName:|,StateLong:|,CPUsState:|,...,Reason:|'
+scontrol -o show job ID
+sacct --noheader --parsable2 --starttime now-24hours --user ME --format 'JobIDRaw,JobID,State,...,JobName'
+sprio --noheader -o '%i|%r|%u|%Y|%A|%B|%F|%J|%P|%Q|%T'
 ```
 
 In Slurm 20.11 a long-format field written `Field:|` has size 0, which
@@ -76,23 +103,25 @@ and `print.c` at tag `slurm-20-11-8-1`). The one field a person writes freely
 
 ## Fixtures from a real cluster
 
-`scripts/capture-fixtures.sh` saves what these commands print, plus a few
-more for later views (`scontrol show job|node|partition -o`,
-`scontrol show config`, `sacct`, `sprio`). Every command in it only reads.
+`scripts/capture-fixtures.sh` saves what these commands print (all jobs'
+details, and every user's history for the last 24 hours), plus a few more
+for later views (`scontrol -o show node|partition`, `scontrol show config`).
+Every command in it only reads, and it copies no job output files.
 
 ```bash
 scripts/capture-fixtures.sh                # into slurm-fixtures-<host>-<date>/
 ./slurm-monitor --fixtures slurm-fixtures-<host>-<date>
 ```
 
-The captured files hold real user names, job names and node names, and this
-repository is public: review or scrub them before committing any. (The
+The captured files hold real user names, job names, paths and node names,
+and this repository is public: review or scrub them before committing any. (The
 `.gitignore` leaves `slurm-fixtures-*/` out.) A failed command leaves its
 error in `stderr.txt` and the others still run; `commands.txt` lists how each
 one ended.
 
 The files in `internal/slurm/testdata/demo/` are synthetic: made up for
-`--demo` and the tests, not taken from any cluster.
+`--demo` and the tests, not taken from any cluster. With them (or with
+replayed fixtures), History shows the same jobs whatever the window.
 
 ## Layout
 
@@ -105,17 +134,15 @@ cmd/snapshot           render frames to HTML or text (docs, screenshots)
 scripts/capture-fixtures.sh
 ```
 
-`internal/slurm` also has a parser for `scontrol show ... -o` for the job
-detail view to come.
-
 ## Rendering frames
 
 ```bash
 go run ./cmd/snapshot -o frames.html 'Queue|queue' 'My jobs|queue|alice' 'Nodes|nodes'
-go run ./cmd/snapshot -text -width 100 'Nodes by state|nodes|||1'
+go run ./cmd/snapshot -text -width 100 'Nodes by state|nodes|||1' 'A job|queue||||6|detail'
 ```
 
-Each argument is `Title|TAB|WHO|FILTER|SORT|SELECT|help|picker|ERROR`; see
+Each argument is `Title|TAB|WHO|FILTER|SORT|SELECT|FLAGS|ERROR`, FLAGS
+being any of `help`, `picker`, `detail`, `stdout`, `stderr`, `hours=N`; see
 `cmd/snapshot/main.go`. Add `-fixtures DIR` to render captured output.
 
 ## Tests

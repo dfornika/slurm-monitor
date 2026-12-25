@@ -3,12 +3,14 @@
 // output saved by scripts/capture-fixtures.sh:
 //
 //	go run ./cmd/snapshot -o frames.html [-fixtures DIR] \
-//	  'Title|TAB|WHO|FILTER|SORT|SELECT|help|picker|ERROR'
+//	  'Title|TAB|WHO|FILTER|SORT|SELECT|FLAGS|ERROR'
 //
-// TAB is queue or nodes; WHO one user's jobs; SORT and SELECT numbers (the
-// sort order, the selected row); "help" and "picker" show those. Every part
-// after the title may be left empty. With -text, frames are printed as
-// plain text instead.
+// TAB is queue, nodes, history or priority; WHO one user's jobs (* all
+// users, on History); SORT and SELECT numbers (the sort order, the selected
+// row); FLAGS a comma-separated list of help, picker, detail, stdout,
+// stderr (with detail: the job's output file) and hours=N (History's
+// window). Every part after the title may be left empty. With -text,
+// frames are printed as plain text instead.
 //
 // The ANSI-to-HTML conversion is fleur's (github.com/fleur-cwl/fleur,
 // tui/cmd/snapshot, MIT licence).
@@ -167,16 +169,31 @@ pre{background:` + defaultBg + `;padding:12px;border-radius:8px;overflow-x:auto;
 <p style="font-size:13px;opacity:.7">Each frame is the TUI's own rendering of the data named above it.</p>`)
 	for _, spec := range flag.Args() {
 		f := strings.Split(spec, "|")
-		for len(f) < 9 {
+		for len(f) < 8 {
 			f = append(f, "")
 		}
 		sortN, _ := strconv.Atoi(f[4])
 		sel, _ := strconv.Atoi(f[5])
-		frame := ui.Snapshot(r, ui.SnapshotOptions{
+		o := ui.SnapshotOptions{
 			Width: *width, Height: *height, Now: time.Date(2026, 12, 25, 10, 30, 0, 0, time.Local),
 			Me: me, Mode: mode, Tab: f[1], Who: f[2], Query: f[3], Sort: sortN, Select: sel,
-			Help: f[6] == "help", Picker: f[7] == "picker", Error: f[8], Light: *light,
-		})
+			Error: f[7], Light: *light,
+		}
+		for _, flag := range strings.Split(f[6], ",") {
+			switch {
+			case flag == "help":
+				o.Help = true
+			case flag == "picker":
+				o.Picker = true
+			case flag == "detail":
+				o.Detail = true
+			case flag == "stdout" || flag == "stderr":
+				o.Detail, o.Log = true, flag
+			case strings.HasPrefix(flag, "hours="):
+				o.Hours, _ = strconv.Atoi(strings.TrimPrefix(flag, "hours="))
+			}
+		}
+		frame := ui.Snapshot(r, o)
 		if *text {
 			fmt.Printf("== %s ==\n%s\n\n", f[0], ansi.Strip(frame))
 			continue
