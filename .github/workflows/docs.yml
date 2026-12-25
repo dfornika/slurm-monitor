@@ -4,6 +4,7 @@ on:
   push:
     branches: [ main ]
   pull_request:
+  workflow_dispatch:   # Actions > Docs > Run workflow: build and deploy again
 
 permissions:
   contents: read
@@ -24,7 +25,8 @@ jobs:
         with:
           path: site
 
-  # Needs Settings > Pages > Source set to "GitHub Actions".
+  # Needs Settings > Pages > Source set to "GitHub Actions", and the
+  # github-pages environment (Settings > Environments) to let main deploy.
   deploy:
     if: github.ref == 'refs/heads/main'
     needs: build
