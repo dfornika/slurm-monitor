@@ -9,11 +9,13 @@
 # slurm-fixtures-<host>-<date>. A command that fails leaves its error in
 # DIR/stderr.txt and the rest still run.
 #
-# The files hold real user names, job names and node names. Review them
-# before sharing or committing any of them.
+# The files hold real user names, job names, paths and node names, and the
+# slurm-monitor repository is public. Review or scrub them before sharing or
+# committing any of them.
 #
-# The squeue and sinfo lines must stay as slurm-monitor runs them
-# (internal/slurm/commands.go); a test checks that they agree.
+# The squeue, sinfo, scontrol job, sacct and sprio lines must stay as
+# slurm-monitor runs them (internal/slurm/commands.go); a test checks that
+# they agree. Job output files (stdout, stderr) are not copied.
 
 set -u
 
@@ -54,23 +56,27 @@ note $? squeue.txt squeue -O ...
 $t sinfo --noheader -N -O 'NodeList:|,PartitionName:|,StateLong:|,CPUsState:|,CPUsLoad:|,Memory:|,AllocMem:|,FreeMem:|,Gres:|,Features:|,Reason:|' > "$out/sinfo-nodes.txt" 2>> "$out/stderr.txt"
 note $? sinfo-nodes.txt sinfo -N -O ...
 
-# For later views (job detail, history, priority) and settings.
-$t scontrol show job -o > "$out/scontrol-jobs.txt" 2>> "$out/stderr.txt"
-note $? scontrol-jobs.txt scontrol show job -o
+# Job details, history and priority, as slurm-monitor runs them (its own
+# runs ask for one job, or one user's history; these ask for all of them
+# over the last 24 hours).
+$t scontrol -o show job > "$out/scontrol-jobs.txt" 2>> "$out/stderr.txt"
+note $? scontrol-jobs.txt scontrol -o show job
 
-$t scontrol show node -o > "$out/scontrol-nodes.txt" 2>> "$out/stderr.txt"
-note $? scontrol-nodes.txt scontrol show node -o
-
-$t scontrol show partition -o > "$out/scontrol-partitions.txt" 2>> "$out/stderr.txt"
-note $? scontrol-partitions.txt scontrol show partition -o
-
-$t scontrol show config > "$out/scontrol-config.txt" 2>> "$out/stderr.txt"
-note $? scontrol-config.txt scontrol show config
-
-$t sacct --allusers --allocations --parsable2 --starttime now-2hours --format JobIDRaw,JobID,JobName,User,Account,Partition,State,ExitCode,Submit,Start,End,Elapsed,NCPUS,NNodes,ReqMem,NodeList > "$out/sacct.txt" 2>> "$out/stderr.txt"
-note $? sacct.txt sacct --allusers --allocations ...
+$t sacct --noheader --parsable2 --starttime now-24hours --allusers --format 'JobIDRaw,JobID,State,ExitCode,User,Account,Partition,Submit,Start,End,Elapsed,TotalCPU,NCPUS,NNodes,ReqMem,MaxRSS,NodeList,JobName' > "$out/sacct.txt" 2>> "$out/stderr.txt"
+note $? sacct.txt sacct --allusers ...
 
 $t sprio --noheader -o '%i|%r|%u|%Y|%A|%B|%F|%J|%P|%Q|%T' > "$out/sprio.txt" 2>> "$out/stderr.txt"
 note $? sprio.txt sprio -o ...
 
-echo "Done. These files hold real user, job and node names: review them before sharing."
+# For later views and settings.
+$t scontrol -o show node > "$out/scontrol-nodes.txt" 2>> "$out/stderr.txt"
+note $? scontrol-nodes.txt scontrol -o show node
+
+$t scontrol -o show partition > "$out/scontrol-partitions.txt" 2>> "$out/stderr.txt"
+note $? scontrol-partitions.txt scontrol -o show partition
+
+$t scontrol show config > "$out/scontrol-config.txt" 2>> "$out/stderr.txt"
+note $? scontrol-config.txt scontrol show config
+
+echo "Done. These files hold real user, job and node names and paths, and the slurm-monitor"
+echo "repository is public: review or scrub them before sharing or committing any."

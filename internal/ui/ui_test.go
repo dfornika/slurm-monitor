@@ -33,8 +33,8 @@ func press(k string) tea.KeyPressMsg {
 func loaded(t *testing.T) Model {
 	t.Helper()
 	m := New(Options{Runner: slurm.Demo(), Me: slurm.DemoUser})
-	m.width, m.height = 120, 30
-	for _, tb := range []tab{queueTab, nodesTab} {
+	m.width, m.height, m.sized = 120, 30, true
+	for _, tb := range []tab{queueTab, nodesTab, historyTab, priorityTab} {
 		msg := m.fetch(tb)()
 		next, _ := m.Update(msg)
 		m = next.(Model)
@@ -56,8 +56,8 @@ func TestMyJobsAndUserPicker(t *testing.T) {
 	m := loaded(t)
 	all := len(m.shownJobs())
 	m = send(m, "m")
-	if m.who != "alice" || len(m.shownJobs()) >= all {
-		t.Fatalf("m: who %q, %d of %d jobs", m.who, len(m.shownJobs()), all)
+	if m.queueWho != "alice" || len(m.shownJobs()) >= all {
+		t.Fatalf("m: who %q, %d of %d jobs", m.queueWho, len(m.shownJobs()), all)
 	}
 	for _, j := range m.shownJobs() {
 		if j.User != "alice" {
@@ -65,21 +65,21 @@ func TestMyJobsAndUserPicker(t *testing.T) {
 		}
 	}
 	m = send(m, "m")
-	if m.who != "" {
-		t.Errorf("m again: who %q", m.who)
+	if m.queueWho != "" {
+		t.Errorf("m again: who %q", m.queueWho)
 	}
 	// the picker lists users by job count; the first after "all users" is
 	// the one with most jobs (carol in the demo)
 	m = send(m, "u", "down", "enter")
-	if m.who != "carol" {
-		t.Errorf("picked %q", m.who)
+	if m.queueWho != "carol" {
+		t.Errorf("picked %q", m.queueWho)
 	}
 	if !strings.Contains(screen(m), "Queue  carol") {
 		t.Errorf("title:\n%s", screen(m))
 	}
 	m = send(m, "esc")
-	if m.who != "" {
-		t.Errorf("esc: who %q", m.who)
+	if m.queueWho != "" {
+		t.Errorf("esc: who %q", m.queueWho)
 	}
 }
 
@@ -95,8 +95,8 @@ func TestFilterAndSort(t *testing.T) {
 		}
 	}
 	m = send(m, "esc", "s")
-	if jobSorts[m.jobSort].name != "job id" {
-		t.Errorf("sort %q", jobSorts[m.jobSort].name)
+	if jobSorts[m.sorts[queueTab]].name != "job id" {
+		t.Errorf("sort %q", jobSorts[m.sorts[queueTab]].name)
 	}
 	js := m.shownJobs()
 	for i := 1; i < len(js); i++ {
@@ -169,7 +169,7 @@ func (failing) Run(context.Context, slurm.Cmd) ([]byte, error) {
 
 func TestErrorBeforeData(t *testing.T) {
 	m := New(Options{Runner: failing{}})
-	m.width, m.height = 100, 20
+	m.width, m.height, m.sized = 100, 20, true
 	next, _ := m.Update(m.fetch(queueTab)())
 	s := screen(next.(Model))
 	if !strings.Contains(s, "no data yet") || !strings.Contains(s, "command not found") {
@@ -179,7 +179,7 @@ func TestErrorBeforeData(t *testing.T) {
 
 func TestSteadyLayout(t *testing.T) {
 	m := loaded(t)
-	for _, keys := range [][]string{{}, {"tab"}, {"?"}, {"u"}, {"/", "x", "y", "z"}} {
+	for _, keys := range [][]string{{}, {"tab"}, {"3"}, {"4"}, {"enter"}, {"?"}, {"u"}, {"3", "u"}, {"/", "x", "y", "z"}} {
 		s := screen(send(m, keys...))
 		lines := strings.Split(s, "\n")
 		if len(lines) != m.height {
@@ -223,5 +223,130 @@ func TestLayoutColumns(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(names, ","), "MEM") {
 		t.Errorf("MEM kept at 80 columns: %v", names)
+	}
+}
+
+func TestJobDetailAndLog(t *testing.T) {
+	m := loaded(t)
+	m = send(m, "m") // alice's jobs: the first is 48107, which has a demo log
+	id := m.keyAt(m.cursor())
+	next, cmd := m.Update(press("enter"))
+	m = next.(Model)
+	if !m.detail.open || m.detail.id != id || cmd == nil {
+		t.Fatalf("enter: %+v", m.detail)
+	}
+	next, _ = m.Update(m.fetchJob(id)())
+	m = next.(Model)
+	s := screen(m)
+	if !strings.Contains(s, "Job "+id) || !strings.Contains(s, "StdOut") || !strings.Contains(s, "WorkDir") {
+		t.Fatalf("detail:\n%s", s)
+	}
+	m = send(m, "l")
+	next, _ = m.Update(m.fetchLog()())
+	m = next.(Model)
+	if s := screen(m); !strings.Contains(s, "stdout") || !strings.Contains(s, "sample_") {
+		t.Errorf("stdout:\n%s", s)
+	}
+	m = send(m, "e")
+	next, _ = m.Update(m.fetchLog()())
+	m = next.(Model)
+	if s := screen(m); !strings.Contains(s, "low coverage") {
+		t.Errorf("stderr:\n%s", s)
+	}
+	m = send(m, "esc")
+	next, cmd = m.Update(press("esc"))
+	if m = next.(Model); m.detail.open || cmd != nil {
+		t.Error("esc twice should close the details, and fetch nothing")
+	}
+}
+
+func TestDetailOfAJobWithNoLog(t *testing.T) {
+	m := loaded(t)
+	m, _ = mustUpdate(m.openDetail("48101")) // carol's: no demo log
+	next, _ := m.Update(m.fetchJob("48101")())
+	m = send(next.(Model), "l")
+	next, _ = m.Update(m.fetchLog()())
+	if s := screen(next.(Model)); !strings.Contains(s, "can't show it: not found here") {
+		t.Errorf("screen:\n%s", s)
+	}
+}
+
+func mustUpdate(tm tea.Model, cmd tea.Cmd) (Model, tea.Cmd) { return tm.(Model), cmd }
+
+func TestHistory(t *testing.T) {
+	m := loaded(t)
+	m = send(m, "3")
+	if m.tab != historyTab || m.histWho != "alice" {
+		t.Fatalf("tab %d, who %q", m.tab, m.histWho)
+	}
+	for _, j := range m.shownHist() {
+		if j.User != "alice" || !j.Finished() {
+			t.Errorf("shown: %s of %s, %s", j.ID, j.User, j.State)
+		}
+	}
+	gen := m.histGen
+	next, _ := m.Update(press("+"))
+	m = next.(Model)
+	if m.histHours != 72 || m.histGen == gen {
+		t.Errorf("+: %d hours, gen %d→%d", m.histHours, gen, m.histGen)
+	}
+	// an answer for the old window is dropped, and the new one fetched
+	next, cmd := m.Update(histMsg{gen: gen})
+	if next.(Model).feeds[historyTab].busy != true || cmd == nil {
+		t.Error("the stale answer should start a new fetch")
+	}
+	m = send(m, "m")
+	if m.histWho != "" {
+		t.Errorf("m: who %q", m.histWho)
+	}
+	if !strings.Contains(screen(m), "all users · last 3 days") {
+		t.Errorf("title:\n%s", screen(m))
+	}
+}
+
+type failSacct struct{ slurm.FakeRunner }
+
+func (f failSacct) Run(ctx context.Context, c slurm.Cmd) ([]byte, error) {
+	if c.Name == "sacct" || c.Name == "sprio" {
+		return nil, errors.New(c.Name + ": Slurm accounting storage is disabled")
+	}
+	return f.FakeRunner.Run(ctx, c)
+}
+
+func TestHistoryWithoutAccounting(t *testing.T) {
+	m := New(Options{Runner: failSacct{slurm.Demo()}, Me: "alice"})
+	m.width, m.height, m.sized = 120, 20, true
+	m.tab = historyTab
+	next, _ := m.Update(m.fetch(historyTab)())
+	m = next.(Model)
+	s := screen(m)
+	if !strings.Contains(s, "accounting storage is disabled") || !strings.Contains(s, "slurmdbd") {
+		t.Errorf("screen:\n%s", s)
+	}
+	if m.feeds[historyTab].next != never {
+		t.Error("History should not retry by itself")
+	}
+}
+
+func TestPriority(t *testing.T) {
+	m := send(loaded(t), "4")
+	ps := m.shownPrios()
+	if len(ps) != 15 {
+		t.Fatalf("%d rows", len(ps))
+	}
+	for i := 1; i < len(ps); i++ {
+		if ps[i-1].Priority < ps[i].Priority {
+			t.Errorf("not by priority: %v before %v", ps[i-1].Priority, ps[i].Priority)
+		}
+	}
+	if s := screen(m); !strings.Contains(s, "48200_[5-48") || !strings.Contains(s, "kraken2_db") {
+		t.Errorf("the queue's id and name should show:\n%s", s)
+	}
+}
+
+func TestNoFrameBeforeTheSize(t *testing.T) {
+	m := New(Options{Runner: slurm.Demo()})
+	if c := m.View().Content; c != "" {
+		t.Errorf("drew %d bytes before knowing the size", len(c))
 	}
 }

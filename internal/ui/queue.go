@@ -7,9 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
-
 	"github.com/dfornika/slurm-monitor/internal/slurm"
 )
 
@@ -82,7 +79,7 @@ func matches(q string, fields ...string) bool {
 func (m Model) shownJobs() []slurm.Job {
 	var out []slurm.Job
 	for _, j := range m.jobs {
-		if m.who != "" && j.User != m.who {
+		if m.queueWho != "" && j.User != m.queueWho {
 			continue
 		}
 		if !matches(m.query, j.DisplayID, j.ID, j.Name, j.User, j.Partition, j.State, j.Reason, j.Account, j.QOS) {
@@ -90,7 +87,7 @@ func (m Model) shownJobs() []slurm.Job {
 		}
 		out = append(out, j)
 	}
-	slices.SortStableFunc(out, jobSorts[m.jobSort].cmp)
+	slices.SortStableFunc(out, jobSorts[m.sorts[queueTab]].cmp)
 	return out
 }
 
@@ -148,14 +145,14 @@ var queueColumns = []column{
 func (m Model) queueView(width, rows int) (string, string) {
 	jobs := m.shownJobs()
 	who := "all users"
-	if m.who != "" {
-		who = m.who
-		if m.who == m.me {
+	if m.queueWho != "" {
+		who = m.queueWho
+		if m.queueWho == m.me {
 			who = "my jobs (" + m.me + ")"
 		}
 	}
 	ttl := title.Render("Queue") + "  " + bold.Render(who) + dim.Render(" · ") + summary(jobs) +
-		dim.Render(" · sort: "+jobSorts[m.jobSort].name)
+		dim.Render(" · sort: "+jobSorts[m.sorts[queueTab]].name)
 	if m.query != "" {
 		ttl += dim.Render(" · filter: ") + accentSty.Render(m.query)
 	}
@@ -196,93 +193,24 @@ func (m Model) emptyNote(t tab) string {
 		return "no data yet: see the error below"
 	case f.at.IsZero():
 		return "loading…"
-	case m.query != "" || t == queueTab && m.who != "":
+	case m.query != "" || t == queueTab && m.queueWho != "":
 		return "nothing matches (esc clears the filter)"
 	case t == queueTab:
 		return "the queue is empty"
+	case t == historyTab:
+		return fmt.Sprintf("no finished jobs in the last %s", windowText(m.histHours))
+	case t == priorityTab:
+		return "no pending jobs"
 	}
 	return "no nodes"
 }
 
-// userRow is a line of the user picker.
-type userRow struct {
-	name             string
-	jobs, running, p int
-}
-
-// users are the users with jobs in the queue, most jobs first.
-func (m Model) users() []userRow {
-	at := map[string]int{}
-	var out []userRow
-	for _, j := range m.jobs {
-		i, ok := at[j.User]
-		if !ok {
-			i = len(out)
-			at[j.User] = i
-			out = append(out, userRow{name: j.User})
-		}
-		out[i].jobs++
-		switch j.State {
-		case "RUNNING":
-			out[i].running++
-		case "PENDING":
-			out[i].p++
-		}
+// failNote is the pane's text when t's command failed before any data came:
+// the error itself, which may be why the tab cannot work on this cluster.
+func (m Model) failNote(t tab, why string) string {
+	f := m.feeds[t]
+	if f.err == "" || !f.at.IsZero() {
+		return ""
 	}
-	slices.SortStableFunc(out, func(a, b userRow) int {
-		return cmp.Or(cmp.Compare(b.jobs, a.jobs), cmp.Compare(a.name, b.name))
-	})
-	return out
-}
-
-func (m Model) pickerKey(key string) (tea.Model, tea.Cmd) {
-	n := len(m.users()) + 1 // "all users" first
-	switch key {
-	case "q":
-		m.picking = false
-	case "esc":
-		m.picking = false
-	case "down", "j":
-		m.pick = min(m.pick+1, n-1)
-	case "up", "k":
-		m.pick = max(m.pick-1, 0)
-	case "home", "g":
-		m.pick = 0
-	case "end", "G":
-		m.pick = n - 1
-	case "enter", "space":
-		m.picking = false
-		if m.pick == 0 {
-			m.who = ""
-		} else if us := m.users(); m.pick-1 < len(us) {
-			m.who = us[m.pick-1].name
-		}
-		m.selKey[queueTab], m.selIdx[queueTab], m.top[queueTab] = "", 0, 0
-	}
-	return m, nil
-}
-
-func (m Model) pickerView(rows int) (string, string) {
-	us := m.users()
-	lines := make([]string, 0, len(us)+1)
-	all := fmt.Sprintf("%-16s %s", "all users", summary(m.jobs))
-	lines = append(lines, all)
-	for _, u := range us {
-		name := u.name
-		if name == m.me {
-			name += " (me)"
-		}
-		lines = append(lines, fmt.Sprintf("%-16s %s", name, countText(u.jobs, "job", "jobs")+
-			dim.Render(fmt.Sprintf(" · %d running, %d pending", u.running, u.p))))
-	}
-	start, end := window(0, m.pick, len(lines), rows)
-	out := make([]string, 0, end-start)
-	for i := start; i < end; i++ {
-		l := "  " + lines[i]
-		if i == m.pick {
-			l = selSty.Render("▸ " + padR(ansi.Strip(lines[i]), 60))
-		}
-		out = append(out, l)
-	}
-	return title.Render("Show the jobs of") + scrollNote(start, end, len(lines)), strings.Join(out, "\n")
+	return colored("bad", f.err) + "\n\n" + dim.Render(why)
 }

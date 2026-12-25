@@ -8,3 +8,7 @@ them. `slurm-monitor --demo` shows them, and the tests read them.
 To replay real output instead, capture it with `scripts/capture-fixtures.sh`
 and run `slurm-monitor --fixtures DIR`. Captured files hold real user names,
 job names and node names: review them before sharing or committing any.
+
+`scontrol-jobs.txt`, `sacct.txt`, `sprio.txt` and the files in `logs/`
+(the demo's job output, shown by `l` and `e` in a job's details) are made up
+the same way.

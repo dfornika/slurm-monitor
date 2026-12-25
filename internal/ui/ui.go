@@ -20,17 +20,28 @@ type tab int
 const (
 	queueTab tab = iota
 	nodesTab
+	historyTab
+	priorityTab
 	nTabs
 )
 
-var tabNames = [nTabs]string{"Queue", "Nodes"}
+var tabNames = [nTabs]string{"Queue", "Nodes", "History", "Priority"}
 
-// How often each tab's command runs while the tab is shown, and the longest
-// wait after errors.
+// tabCmds name each tab's command in the status bar.
+var tabCmds = [nTabs]string{"squeue", "sinfo", "sacct", "sprio"}
+
+// How often each tab's command runs while the tab is shown (0: only when
+// the tab is opened or r is pressed), and the longest wait after errors.
 var (
-	pollEvery  = [nTabs]time.Duration{15 * time.Second, 30 * time.Second}
+	pollEvery  = [nTabs]time.Duration{15 * time.Second, 30 * time.Second, 0, 5 * time.Minute}
 	maxBackoff = 5 * time.Minute
 )
+
+// History's time windows, in hours (+ and - step through them).
+var histWindows = []int{24, 72, 7 * 24, 30 * 24}
+
+// never is a time no poll is due by.
+var never = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // feed is the polling state of one tab's command.
 type feed struct {
@@ -59,20 +70,26 @@ type Model struct {
 	version string
 	jobs    []slurm.Job
 	nodes   []slurm.Node
+	hist    []slurm.HistJob
+	prios   []slurm.Prio
 	feeds   [nTabs]feed
 
-	who       string // queue: "" all users, else one user's jobs
+	queueWho  string // Queue: "" all users, else one user's jobs
+	histWho   string // History: likewise; starts as me
+	histHours int    // History: the window, in hours
+	histGen   int    // History: bumped when the user or window changes
 	query     string // filter text, per the shown tab
 	searching bool   // typing the filter
-	jobSort   int    // index into jobSorts
-	nodeSort  int    // index into nodeSorts
+	sorts     [nTabs]int
 	selKey    [nTabs]string
 	selIdx    [nTabs]int
 	top       [nTabs]int
 	picking   bool // the user picker (u) is shown
 	pick      int
 	help      bool
+	detail    detailState // Queue: the job detail pane (enter)
 
+	sized         bool // the terminal's size is known
 	width, height int
 	now           time.Time
 	light, plain  bool
@@ -80,7 +97,8 @@ type Model struct {
 
 // New is the monitor reading through o.Runner.
 func New(o Options) Model {
-	return Model{runner: o.Runner, me: o.Me, mode: o.Mode, now: time.Now(), width: 100, height: 30}
+	return Model{runner: o.Runner, me: o.Me, mode: o.Mode, now: time.Now(), width: 100, height: 30,
+		histWho: o.Me, histHours: histWindows[0]}
 }
 
 type (
@@ -92,6 +110,15 @@ type (
 	}
 	nodesMsg struct {
 		nodes []slurm.Node
+		err   error
+	}
+	histMsg struct {
+		jobs []slurm.HistJob
+		err  error
+		gen  int
+	}
+	prioMsg struct {
+		prios []slurm.Prio
 		err   error
 	}
 )
@@ -113,10 +140,11 @@ func (m Model) fetchVersion() tea.Cmd {
 
 func (m Model) fetch(t tab) tea.Cmd {
 	r := m.runner
+	ctx := context.Background()
 	switch t {
 	case queueTab:
 		return func() tea.Msg {
-			b, err := r.Run(context.Background(), slurm.QueueCmd)
+			b, err := r.Run(ctx, slurm.QueueCmd)
 			if err != nil {
 				return queueMsg{err: err}
 			}
@@ -125,20 +153,42 @@ func (m Model) fetch(t tab) tea.Cmd {
 		}
 	case nodesTab:
 		return func() tea.Msg {
-			b, err := r.Run(context.Background(), slurm.NodesCmd)
+			b, err := r.Run(ctx, slurm.NodesCmd)
 			if err != nil {
 				return nodesMsg{err: err}
 			}
 			nodes, err := slurm.ParseNodes(b)
 			return nodesMsg{nodes, err}
 		}
+	case historyTab:
+		c, gen := slurm.HistoryCmd(m.histWho, m.histHours), m.histGen
+		return func() tea.Msg {
+			b, err := r.Run(ctx, c)
+			if err != nil {
+				return histMsg{err: err, gen: gen}
+			}
+			jobs, err := slurm.ParseHistory(b)
+			return histMsg{jobs, err, gen}
+		}
+	case priorityTab:
+		return func() tea.Msg {
+			b, err := r.Run(ctx, slurm.PriorityCmd)
+			if err != nil {
+				return prioMsg{err: err}
+			}
+			prios, err := slurm.ParsePriority(b)
+			return prioMsg{prios, err}
+		}
 	}
 	return nil
 }
 
 // poll runs the shown tab's command if it is due and not running already.
-// Only the shown tab is polled.
+// Only the shown tab is polled. The job detail pane polls on its own.
 func (m *Model) poll() tea.Cmd {
+	if m.tab == queueTab && m.detail.open {
+		return m.pollDetail()
+	}
 	f := &m.feeds[m.tab]
 	if f.busy || m.now.Before(f.next) {
 		return nil
@@ -147,9 +197,18 @@ func (m *Model) poll() tea.Cmd {
 	return m.fetch(m.tab)
 }
 
+// refetch makes t's command due now.
+func (m *Model) refetch(t tab) {
+	m.feeds[t].next = m.now
+	if t == historyTab {
+		m.histGen++
+	}
+}
+
 // done records how a run of t's command ended and when to run it next:
 // after the tab's interval, or after a backoff that doubles with each error
-// in a row (up to maxBackoff). It reports whether the data can be used.
+// in a row (up to maxBackoff). A tab with no interval runs again only when
+// asked. It reports whether the data can be used.
 func (m *Model) done(t tab, err error) bool {
 	f := &m.feeds[t]
 	f.busy = false
@@ -157,7 +216,10 @@ func (m *Model) done(t tab, err error) bool {
 	if err != nil && !errors.As(err, &pe) {
 		f.fails++
 		f.err = err.Error()
-		f.next = m.now.Add(backoff(pollEvery[t], f.fails))
+		f.next = never
+		if pollEvery[t] > 0 {
+			f.next = m.now.Add(backoff(pollEvery[t], f.fails))
+		}
 		return false
 	}
 	f.fails, f.err, f.warn = 0, "", ""
@@ -165,7 +227,10 @@ func (m *Model) done(t tab, err error) bool {
 		f.warn = pe.Error()
 	}
 	f.at = m.now
-	f.next = m.now.Add(pollEvery[t])
+	f.next = never
+	if pollEvery[t] > 0 {
+		f.next = m.now.Add(pollEvery[t])
+	}
 	return true
 }
 
@@ -201,7 +266,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.plain = !richProfile(msg.Profile)
 		applyTheme(!m.light, !m.plain)
 	case tea.WindowSizeMsg:
-		m.width, m.height = msg.Width, msg.Height
+		m.width, m.height, m.sized = msg.Width, msg.Height, true
 	case tickMsg:
 		m.now = time.Time(msg)
 		cmd := m.poll() // before m is returned: poll changes it
@@ -218,6 +283,28 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.done(nodesTab, msg.err) {
 			m.nodes = msg.nodes
 		}
+	case histMsg:
+		m.now = time.Now()
+		if msg.gen != m.histGen { // asked for another user or window since
+			m.feeds[historyTab].busy = false
+			cmd := m.poll()
+			return m, cmd
+		}
+		if m.done(historyTab, msg.err) {
+			m.hist = msg.jobs
+		} else {
+			m.hist = nil // not the user's or window's any more
+		}
+	case prioMsg:
+		m.now = time.Now()
+		if m.done(priorityTab, msg.err) {
+			m.prios = msg.prios
+		}
+	case jobMsg:
+		m.now = time.Now()
+		m.gotJob(msg)
+	case logMsg:
+		m.gotLog(msg)
 	case tea.KeyPressMsg:
 		return m.key(msg)
 	}
@@ -257,6 +344,11 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.help = false
 		return m, nil
 	}
+	if m.tab == queueTab && m.detail.open {
+		if nm, cmd, ok := m.detailKey(key); ok {
+			return nm, cmd
+		}
+	}
 	n := m.rowCount()
 	i := m.cursor()
 	switch key {
@@ -264,20 +356,23 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "?":
 		m.help = true
-	case "tab", "shift+tab", "1", "2":
+	case "tab", "shift+tab", "1", "2", "3", "4":
 		switch key {
-		case "1":
-			m.tab = queueTab
-		case "2":
-			m.tab = nodesTab
-		default:
+		case "tab":
 			m.tab = (m.tab + 1) % nTabs
+		case "shift+tab":
+			m.tab = (m.tab + nTabs - 1) % nTabs
+		default:
+			m.tab = tab(key[0] - '1')
 		}
 		m.query = ""
+		if m.tab == historyTab { // refreshed each time it is opened
+			m.refetch(historyTab)
+		}
 		cmd := m.poll()
 		return m, cmd
 	case "r":
-		m.feeds[m.tab].next = m.now
+		m.refetch(m.tab)
 		cmd := m.poll()
 		return m, cmd
 	case "/":
@@ -285,31 +380,47 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		m.query = ""
 		if m.tab == queueTab {
-			m.who = ""
+			m.setWho("")
 		}
 	case "s":
-		if m.tab == queueTab {
-			m.jobSort = (m.jobSort + 1) % len(jobSorts)
-		} else {
-			m.nodeSort = (m.nodeSort + 1) % len(nodeSorts)
-		}
+		m.sorts[m.tab] = (m.sorts[m.tab] + 1) % m.sortCount()
 	case "m":
-		if m.tab == queueTab && m.me != "" {
-			if m.who == m.me {
-				m.who = ""
+		if m.me != "" && (m.tab == queueTab || m.tab == historyTab) {
+			if m.who() == m.me {
+				m.setWho("")
 			} else {
-				m.who = m.me
+				m.setWho(m.me)
 			}
-			m.selKey[queueTab], m.selIdx[queueTab] = "", 0
+			cmd := m.poll()
+			return m, cmd
 		}
 	case "u":
-		if m.tab == queueTab {
-			m.picking, m.pick = true, 0
-			for k, u := range m.users() {
-				if u.name == m.who {
-					m.pick = k + 1
+		if m.tab == queueTab || m.tab == historyTab {
+			m = m.openPicker()
+		}
+	case "+", "=", "-":
+		if m.tab == historyTab {
+			k := 0
+			for j, h := range histWindows {
+				if h == m.histHours {
+					k = j
 				}
 			}
+			if key == "-" {
+				k = max(0, k-1)
+			} else {
+				k = min(len(histWindows)-1, k+1)
+			}
+			if histWindows[k] != m.histHours {
+				m.histHours = histWindows[k]
+				m.refetch(historyTab)
+			}
+			cmd := m.poll()
+			return m, cmd
+		}
+	case "enter":
+		if m.tab == queueTab && n > 0 {
+			return m.openDetail(m.keyAt(i))
 		}
 	case "down", "j":
 		m.selectRow(i + 1)
@@ -327,29 +438,55 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) sortCount() int {
+	switch m.tab {
+	case queueTab:
+		return len(jobSorts)
+	case nodesTab:
+		return len(nodeSorts)
+	case historyTab:
+		return len(histSorts)
+	}
+	return len(prioSorts)
+}
+
 // rowCount, keyAt: the shown tab's rows after filtering and sorting.
 func (m Model) rowCount() int {
-	if m.tab == queueTab {
+	switch m.tab {
+	case queueTab:
 		return len(m.shownJobs())
+	case nodesTab:
+		return len(m.shownNodes())
+	case historyTab:
+		return len(m.shownHist())
 	}
-	return len(m.shownNodes())
+	return len(m.shownPrios())
 }
 
 func (m Model) keyAt(i int) string {
-	if m.tab == queueTab {
+	switch m.tab {
+	case queueTab:
 		if js := m.shownJobs(); i >= 0 && i < len(js) {
 			return js[i].ID
 		}
-		return ""
-	}
-	if ns := m.shownNodes(); i >= 0 && i < len(ns) {
-		return ns[i].Name
+	case nodesTab:
+		if ns := m.shownNodes(); i >= 0 && i < len(ns) {
+			return ns[i].Name
+		}
+	case historyTab:
+		if hs := m.shownHist(); i >= 0 && i < len(hs) {
+			return hs[i].ID
+		}
+	case priorityTab:
+		if ps := m.shownPrios(); i >= 0 && i < len(ps) {
+			return ps[i].ID + "/" + ps[i].Partition
+		}
 	}
 	return ""
 }
 
-// cursor is the selected row: the selected job or node where it is now,
-// else the row at its last position.
+// cursor is the selected row: the selected item where it is now, else the
+// row at its last position.
 func (m Model) cursor() int {
 	n := m.rowCount()
 	if n == 0 {
@@ -386,7 +523,11 @@ func (m Model) tableRows() int { return max(1, m.paneH()-3) }
 
 // View renders the screen.
 func (m Model) View() tea.View {
-	v := tea.NewView(m.render())
+	content := ""
+	if m.sized { // nothing until the terminal's size is known
+		content = m.render()
+	}
+	v := tea.NewView(content)
 	v.AltScreen = true
 	v.WindowTitle = "slurm-monitor"
 	return v
@@ -404,10 +545,16 @@ func (m Model) render() string {
 		ttl, body = title.Render("Keys"), helpText
 	case m.picking:
 		ttl, body = m.pickerView(m.paneH() - 2)
+	case m.tab == queueTab && m.detail.open:
+		ttl, body = m.detailView(inner, m.paneH()-2)
 	case m.tab == queueTab:
 		ttl, body = m.queueView(inner, m.tableRows())
-	default:
+	case m.tab == nodesTab:
 		ttl, body = m.nodesView(inner, m.tableRows())
+	case m.tab == historyTab:
+		ttl, body = m.historyView(inner, m.tableRows())
+	default:
+		ttl, body = m.priorityView(inner, m.tableRows())
 	}
 	lines := []string{
 		truncANSI(m.tabBar(), w),
@@ -435,6 +582,10 @@ func (m Model) tabBar() string {
 // statusBar: Slurm's version, when the shown tab was refreshed, and errors.
 func (m Model) statusBar() string {
 	f := m.feeds[m.tab]
+	cmd := tabCmds[m.tab]
+	if m.tab == queueTab && m.detail.open {
+		f, cmd = m.detail.feed, "scontrol"
+	}
 	parts := []string{}
 	if m.version != "" {
 		parts = append(parts, "Slurm "+m.version)
@@ -442,23 +593,22 @@ func (m Model) statusBar() string {
 	if m.mode != "" {
 		parts = append(parts, accentSty.Render(m.mode))
 	}
-	cmd := "squeue"
-	if m.tab == nodesTab {
-		cmd = "sinfo"
+	every := pollEvery[m.tab]
+	if m.tab == queueTab && m.detail.open {
+		every = detailEvery
 	}
 	switch {
-	case !f.at.IsZero():
-		parts = append(parts, fmt.Sprintf("%s refreshed %s, every %s", cmd, f.at.Format("15:04:05"), short(pollEvery[m.tab])))
 	case f.busy:
 		parts = append(parts, "running "+cmd+"…")
+	case !f.at.IsZero() && every > 0:
+		parts = append(parts, fmt.Sprintf("%s refreshed %s, every %s", cmd, f.at.Format("15:04:05"), short(every)))
+	case !f.at.IsZero():
+		parts = append(parts, fmt.Sprintf("%s refreshed %s (r again)", cmd, f.at.Format("15:04:05")))
 	}
 	out := dim.Render(strings.Join(parts, " · "))
 	if f.err != "" {
-		wait := f.next.Sub(m.now).Round(time.Second)
 		msg := f.err
-		if f.busy {
-			msg += " · retrying now"
-		} else if wait > 0 {
+		if wait := f.next.Sub(m.now).Round(time.Second); !f.busy && f.next != never && wait > 0 {
 			msg += " · retrying in " + short(wait)
 		}
 		// the error first, where it is seen
@@ -494,25 +644,36 @@ func (m Model) keysLine() string {
 		return dim.Render("↑/↓ select · enter show · esc back")
 	case m.help:
 		return dim.Render("any key: back · q quit")
+	case m.tab == queueTab && m.detail.open && m.detail.log != "":
+		return dim.Render("↑/↓ scroll · l stdout · e stderr · esc back to the job · r refresh · q quit")
+	case m.tab == queueTab && m.detail.open:
+		return dim.Render("↑/↓ scroll · l stdout · e stderr · r refresh · esc back · q quit")
 	case m.tab == queueTab:
-		return dim.Render("↑/↓ move · m my jobs · u user · / filter · s sort · r refresh · tab nodes · ? help · q quit")
+		return dim.Render("↑/↓ move · enter job · m my jobs · u user · / filter · s sort · r refresh · tab next · ? help · q quit")
+	case m.tab == historyTab:
+		return dim.Render("↑/↓ move · m my jobs · u user · +/- time window · / filter · s sort · r refresh · ? help · q quit")
 	}
-	return dim.Render("↑/↓ move · / filter · s sort · r refresh · tab queue · ? help · q quit")
+	return dim.Render("↑/↓ move · / filter · s sort · r refresh · tab next · ? help · q quit")
 }
 
 var helpText = strings.Join([]string{
-	"tab, 1, 2      switch between the Queue and Nodes tabs",
+	"tab, 1-4       switch tabs: Queue, Nodes, History, Priority",
 	"↑/↓, j/k       move the selection; pgup/pgdn, g/G a page, the ends",
 	"/              filter the rows by text (enter keeps it, esc clears it)",
 	"s              change the sort order",
 	"r              refresh now",
-	"m              Queue: my jobs only, or everyone's again",
-	"u              Queue: pick a user whose jobs to show",
-	"esc            clear the filter and the user",
+	"m              Queue, History: my jobs only, or everyone's",
+	"u              Queue, History: pick a user whose jobs to show",
+	"enter          Queue: the selected job's details (esc back)",
+	"l, e           job details: the end of its stdout, stderr",
+	"+, -           History: a longer or shorter time window",
+	"esc            clear the filter (and on Queue, the user)",
 	"?              this help",
 	"q, ctrl+c      quit",
 	"",
-	"Only the tab on screen is refreshed: the queue every 15 seconds, the",
-	"nodes every 30. After an error the wait doubles, up to 5 minutes.",
-	"slurm-monitor only reads (squeue, sinfo); it never changes a job.",
+	"Only the tab on screen is refreshed: Queue every 15 seconds, Nodes",
+	"every 30, Priority every 5 minutes, History when opened or on r.",
+	"After an error the wait doubles, up to 5 minutes.",
+	"slurm-monitor only reads (squeue, sinfo, scontrol, sacct, sprio);",
+	"it never changes a job.",
 }, "\n")
