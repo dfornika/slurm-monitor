@@ -537,7 +537,12 @@ func TestEfficiency(t *testing.T) {
 
 func TestImportPromptTakesQ(t *testing.T) {
 	m := withCache(t)
-	m = send(m, "i", "q", "c")
+	m = send(m, "i")
+	if m.importText != slurm.DemoRun {
+		t.Errorf("the prompt should start from the path imported last: %q", m.importText)
+	}
+	next0, _ := m.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+	m = send(next0.(Model), "q", "c")
 	if !m.importing || m.importText != "qc" {
 		t.Fatalf("typing: %v %q", m.importing, m.importText)
 	}

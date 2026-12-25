@@ -35,6 +35,7 @@ artifact of each run), which can be copied to the cluster as it is.
 | `l`, `e` | job details: the end of the job's stdout, stderr |
 | `+`, `-` | History: a longer or shorter time window |
 | `i` | Efficiency: import a Nextflow run (a path) |
+| `I` | Efficiency: import every path imported before again |
 | `h` | Efficiency: import the work dirs of History's jobs |
 | `enter`, `esc` | Efficiency: a process's tasks, and back |
 | `/` | filter the rows by text (`enter` keeps it, `esc` clears it) |
@@ -100,7 +101,13 @@ task dirs; in each task dir, `.command.trace` gives the usage and
 History (`sacct` reports a job's WorkDir) for any that are Nextflow tasks.
 Where the cluster records usage, History's CPU time and MaxRSS go into the
 cache too, so jobs that are not Nextflow tasks show up under their job name.
-Importing again updates what is there and adds nothing twice.
+Importing again updates what is there and adds nothing twice. `r` on the
+tab only reads the cache again; to pick up tasks a run has finished since,
+import it again: `I` imports every path imported before (the cache keeps
+them), as does `slurm-monitor import --again`. In the `i` prompt, Tab
+completes a path (twice: lists what fits), `~` is your home directory, a
+paste works, ↑/↓ go through the paths imported before (it starts on the
+latest), and ctrl+u clears it.
 
 The cache is one SQLite file, `~/.local/share/slurm-monitor/cache.db`
 (under `$XDG_DATA_HOME` when that is set), or `--db PATH`. As home

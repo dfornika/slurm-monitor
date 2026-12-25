@@ -134,8 +134,11 @@ type Model struct {
 	effProc    string // Efficiency: the process whose tasks are shown, or ""
 	importing  bool   // typing a path to import
 	importText string
-	effNote    string // what the last import did
-	effBusy    bool   // an import is running
+	importPick int            // which of sources the prompt shows (-1: none)
+	importHint []string       // Tab's matches, when it could not choose
+	sources    []cache.Source // the paths imported, the latest first
+	effNote    string         // what the last import did
+	effBusy    bool           // an import is running
 
 	sized         bool // the terminal's size is known
 	width, height int
@@ -373,7 +376,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case effMsg:
 		m.now = time.Now()
 		if m.done(effTab, msg.err) {
-			m.eff = msg.tasks
+			m.eff, m.sources = msg.tasks, msg.sources
 		}
 	case importMsg:
 		m.effBusy = false
@@ -424,6 +427,16 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.gotJob(msg)
 	case logMsg:
 		m.gotLog(msg)
+	case tea.PasteMsg: // a bracketed paste: into the line being typed, if any
+		switch {
+		case m.importing:
+			m.importText += pasted(msg.Content)
+			m.importHint = nil
+		case m.searching:
+			m.query += pasted(msg.Content)
+			m.selKey[m.tab], m.selIdx[m.tab] = "", 0
+		}
+		return m, nil
 	case tea.KeyPressMsg:
 		return m.key(msg)
 	case tea.MouseClickMsg:
@@ -769,6 +782,8 @@ func (m Model) statusBar() string {
 		parts = append(parts, "running "+cmd+"…")
 	case !f.at.IsZero() && every > 0:
 		parts = append(parts, fmt.Sprintf("%s refreshed %s, every %s", cmd, f.at.Format("15:04:05"), short(every)))
+	case !f.at.IsZero() && m.tab == effTab:
+		parts = append(parts, fmt.Sprintf("cache read %s (r reads it again; i, I read the runs' files)", f.at.Format("15:04:05")))
 	case !f.at.IsZero():
 		parts = append(parts, fmt.Sprintf("%s refreshed %s (r again)", cmd, f.at.Format("15:04:05")))
 	}
@@ -815,8 +830,11 @@ func (m Model) keysLine() string {
 	switch {
 	case m.searching:
 		return bold.Render("filter: "+m.query+"▏") + "  " + dim.Render("enter keep · esc clear")
+	case m.importing && len(m.importHint) > 0:
+		return bold.Render("import from: "+m.importText+"▏") + "  " + dim.Render(strings.Join(m.importHint, "  "))
 	case m.importing:
-		return bold.Render("import from: "+m.importText+"▏") + "  " + dim.Render("a trace.txt, a run's launch or work dir, or a task's work dir · enter import · esc cancel")
+		return bold.Render("import from: "+m.importText+"▏") + "  " +
+			dim.Render("a trace.txt, or a run's launch, work or task dir · tab complete · ↑/↓ earlier paths · ctrl+u clear · enter import · esc cancel")
 	case m.picking:
 		return dim.Render("↑/↓ select · enter show · esc back")
 	case m.help:
@@ -834,9 +852,9 @@ func (m Model) keysLine() string {
 	case m.tab == queueTab:
 		return dim.Render("↑/↓ move · enter details · m my jobs · u user · / filter · s sort · r refresh · = fit · tab next · ? help · q quit")
 	case m.tab == effTab && m.effProc != "":
-		return dim.Render("↑/↓ move · esc back to processes · / filter · i import · h History's jobs · r reload · q quit")
+		return dim.Render("↑/↓ move · esc back to processes · / filter · i import · I import all again · h History's jobs · r reread · q quit")
 	case m.tab == effTab:
-		return dim.Render("↑/↓ move · enter tasks · i import a Nextflow run · h History's jobs · / filter · s sort · r reload · q quit")
+		return dim.Render("↑/↓ move · enter tasks · i import a Nextflow run · I import all again · h History's jobs · / filter · s sort · r reread · q quit")
 	case m.tab == historyTab:
 		return dim.Render("↑/↓ move · m my jobs · u user · +/- time window · / filter · s sort · r refresh · ? help · q quit")
 	}
@@ -857,6 +875,9 @@ var helpText = strings.Join([]string{
 	"l, e           job details: the end of its stdout, stderr",
 	"+, -           History: a longer or shorter time window",
 	"i, h           Efficiency: import a Nextflow run; History's jobs' traces",
+	"I              Efficiency: import every path imported before again (new",
+	"               tasks of runs still going); r only reads the cache again",
+	"               (in the prompt: tab completes, ↑/↓ earlier paths, paste works)",
 	"enter, esc     Efficiency: a process's tasks, and back",
 	"esc            clear the filter (and on Queue, the user)",
 	"[ ], < >       pick a column, make it narrower or wider",

@@ -96,6 +96,13 @@ var migrations = []string{
 	);
 	CREATE INDEX tasks_process ON tasks(process);
 	CREATE INDEX tasks_job ON tasks(job_id);`,
+	// the paths imported (a launch dir, a trace report, a task dir), for
+	// importing them again
+	`CREATE TABLE sources (
+		path TEXT PRIMARY KEY,
+		imported_ms INTEGER NOT NULL,
+		tasks INTEGER NOT NULL DEFAULT 0
+	);`,
 }
 
 // SchemaVersion is the schema this build writes.
@@ -343,6 +350,41 @@ func (c *Cache) HasJobs() (map[string]bool, error) {
 			return nil, err
 		}
 		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+// Source is a path imported, and when.
+type Source struct {
+	Path     string
+	Imported time.Time
+	Tasks    int // how many tasks it held then
+}
+
+// AddSource records that path was imported now, with tasks tasks.
+func (c *Cache) AddSource(path string, tasks int) error {
+	_, err := c.db.Exec(`INSERT INTO sources (path, imported_ms, tasks) VALUES (?, ?, ?)
+		ON CONFLICT(path) DO UPDATE SET imported_ms = excluded.imported_ms, tasks = excluded.tasks`,
+		path, time.Now().UnixMilli(), tasks)
+	return err
+}
+
+// Sources are the paths imported, the latest first.
+func (c *Cache) Sources() ([]Source, error) {
+	rows, err := c.db.Query(`SELECT path, imported_ms, tasks FROM sources ORDER BY imported_ms DESC, path`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Source
+	for rows.Next() {
+		var s Source
+		var at int64
+		if err := rows.Scan(&s.Path, &at, &s.Tasks); err != nil {
+			return nil, err
+		}
+		s.Imported = time.UnixMilli(at)
+		out = append(out, s)
 	}
 	return out, rows.Err()
 }

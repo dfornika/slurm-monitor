@@ -119,14 +119,16 @@ func importCmd(args []string) int {
 	fs := flag.NewFlagSet("import", flag.ExitOnError)
 	db := fs.String("db", "", "the cache `FILE` (default "+cache.DefaultPath()+")")
 	confPath := fs.String("config", "", "read settings (db) from `FILE` (default "+config.DefaultPath()+", if it exists)")
+	again := fs.Bool("again", false, "import every path imported before again (for new tasks in runs still going)")
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: slurm-monitor import [--db FILE] [--config FILE] PATH...\n\n"+
+		fmt.Fprintf(os.Stderr, "usage: slurm-monitor import [--db FILE] [--config FILE] PATH...\n"+
+			"       slurm-monitor import [--db FILE] [--config FILE] --again\n\n"+
 			"Keep the Nextflow traces under each PATH (a trace.txt, a run's launch or work dir,\n"+
 			"or a task's work dir) in the cache, for the Efficiency tab.\n\n")
 		fs.PrintDefaults()
 	}
 	fs.Parse(args)
-	if fs.NArg() == 0 {
+	if fs.NArg() == 0 && !*again {
 		fs.Usage()
 		return 2
 	}
@@ -137,6 +139,15 @@ func importCmd(args []string) int {
 	}
 	path := cmp.Or(*db, conf.DB, cache.DefaultPath())
 	status := 0
+	if *again {
+		note, err := ui.ImportAgain(path, nil)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "slurm-monitor:", err)
+			status = 1
+		} else {
+			fmt.Println(note)
+		}
+	}
 	for _, p := range fs.Args() {
 		note, err := importInto(path, nil, p)
 		if err != nil {
