@@ -1,0 +1,68 @@
+# The documentation site, built with Zensical (which reads mkdocs.yml), as
+# fleur's is. Preview it with:
+#   uv run --no-project --with-requirements requirements-docs.txt zensical serve
+site_name: slurm-monitor
+site_description: A terminal view of a Slurm cluster, for any user
+site_url: https://dfornika.github.io/slurm-monitor/
+repo_url: https://github.com/dfornika/slurm-monitor
+repo_name: dfornika/slurm-monitor
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  font: false          # system fonts: nothing is fetched from Google
+  icon:
+    repo: fontawesome/brands/github
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle: {icon: material/weather-night, name: Switch to dark}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle: {icon: material/weather-sunny, name: Switch to light}
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+    - toc.follow
+
+extra_css: [assets/slurm-monitor.css]
+
+plugins:
+  - search
+
+validation:
+  links:
+    anchors: warn
+    unrecognized_links: warn
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc: {permalink: true}
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+
+nav:
+  - Home: index.md
+  - Getting started: install.md
+  - Using it:
+      - Tabs and keys: views.md
+      - Efficiency and Nextflow runs: efficiency.md
+      - Collecting snapshots: collect.md
+  - Reference:
+      - Settings: config.md
+      - Snapshot files: snapshots.md
+      - Troubleshooting: troubleshooting.md
+      - Development: development.md
