@@ -13,9 +13,10 @@ import (
 // collect, say) to finish writing.
 var WriterWait = 30 * time.Second
 
-// Save puts tasks in the cache at path as the one writer, waiting up to
-// wait for another writer, and records source (if not "") as imported.
-func Save(path string, tasks []Task, source string, wait time.Duration) (Added, error) {
+// Save puts tasks (and the runs they came from) in the cache at path as
+// the one writer, waiting up to wait for another writer, and records
+// source (if not "") as imported.
+func Save(path string, tasks []Task, source string, wait time.Duration, runs ...Run) (Added, error) {
 	c, err := Open(path)
 	if err != nil {
 		return Added{}, err
@@ -27,6 +28,9 @@ func Save(path string, tasks []Task, source string, wait time.Duration) (Added, 
 	}
 	defer unlock()
 	a, err := c.Put(tasks)
+	if err == nil && len(runs) > 0 {
+		err = c.PutRuns(runs)
+	}
 	if err == nil && source != "" {
 		err = c.AddSource(source, len(tasks))
 	}

@@ -36,7 +36,7 @@ type SnapshotOptions struct {
 // (ANSI text), reading everything through r first.
 func Snapshot(r slurm.Runner, o SnapshotOptions) string {
 	applyTheme(!o.Light, true)
-	m := New(Options{Runner: r, Me: o.Me, Mode: o.Mode, LoadMeter: !o.NoLoadMeter, Cache: o.Cache, Files: o.Files})
+	m := New(Options{Runner: r, Me: o.Me, Mode: o.Mode, LoadMeter: !o.NoLoadMeter, Cache: o.Cache, Files: o.Files, EffDays: -1})
 	m.width, m.height, m.now, m.sized = o.Width, o.Height, o.Now, true
 	for t, name := range tabNames {
 		if o.Tab == name || o.Tab == lower(name) {

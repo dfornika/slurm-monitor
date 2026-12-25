@@ -53,6 +53,10 @@ type Task struct {
 	PeakRSS  int64   // bytes
 	ReqCPUs  int
 	ReqMem   int64 // bytes
+
+	LaunchDir string // the Nextflow run's launch dir, if known
+	Run       string // the run that executed it (its name), if known
+	RunHow    string // how that is known: nftrace.LinkLog, LinkTrace or LinkTime (inferred)
 }
 
 // FromTrace is a Nextflow task as a cache record.
@@ -66,7 +70,7 @@ func FromTrace(t nftrace.Task) Task {
 	}
 	return Task{Key: key, Source: "nextflow", JobID: t.JobID, Process: nftrace.Process(t.Name), Name: t.Name,
 		WorkDir: t.WorkDir, Status: t.Status, Exit: t.Exit, Submit: t.Submit, Realtime: t.Realtime,
-		CPUPct: t.CPUPct, PeakRSS: t.PeakRSS, ReqCPUs: t.ReqCPUs, ReqMem: t.ReqMem}
+		CPUPct: t.CPUPct, PeakRSS: t.PeakRSS, ReqCPUs: t.ReqCPUs, ReqMem: t.ReqMem, Run: t.Run, RunHow: t.RunHow}
 }
 
 // Cache is an open cache file.
@@ -103,6 +107,23 @@ var migrations = []string{
 		imported_ms INTEGER NOT NULL,
 		tasks INTEGER NOT NULL DEFAULT 0
 	);`,
+	// Nextflow runs (a launch dir's .nextflow/history), and each task's
+	`CREATE TABLE runs (
+		launch_dir TEXT NOT NULL,
+		name TEXT NOT NULL,
+		session TEXT NOT NULL DEFAULT '',
+		start_ms INTEGER NOT NULL DEFAULT 0,
+		duration_ms INTEGER NOT NULL DEFAULT -1,
+		status TEXT NOT NULL DEFAULT '',
+		revision TEXT NOT NULL DEFAULT '',
+		command TEXT NOT NULL DEFAULT '',
+		pipeline TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (launch_dir, name)
+	);
+	ALTER TABLE tasks ADD COLUMN launch_dir TEXT NOT NULL DEFAULT '';
+	ALTER TABLE tasks ADD COLUMN run TEXT NOT NULL DEFAULT '';
+	ALTER TABLE tasks ADD COLUMN run_how TEXT NOT NULL DEFAULT '';
+	CREATE INDEX tasks_run ON tasks(launch_dir, run);`,
 }
 
 // SchemaVersion is the schema this build writes.
@@ -225,10 +246,11 @@ func (c *Cache) Put(tasks []Task) (Added, error) {
 			t = fill(t, old) // a trace report alone must not lose what a work dir gave
 		}
 		_, err = tx.Exec(`INSERT OR REPLACE INTO tasks
-			(key, source, job_id, process, name, workdir, status, exit, submit_ms, realtime_ms, cpu_pct, peak_rss, req_cpus, req_mem, imported_ms)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			(key, source, job_id, process, name, workdir, status, exit, submit_ms, realtime_ms, cpu_pct, peak_rss, req_cpus, req_mem, imported_ms,
+			 launch_dir, run, run_how)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			t.Key, t.Source, t.JobID, t.Process, t.Name, t.WorkDir, t.Status, t.Exit, ms(t.Submit), durMs(t.Realtime),
-			t.CPUPct, t.PeakRSS, t.ReqCPUs, t.ReqMem, now)
+			t.CPUPct, t.PeakRSS, t.ReqCPUs, t.ReqMem, now, t.LaunchDir, t.Run, t.RunHow)
 		if err != nil {
 			return a, err
 		}
@@ -248,8 +270,9 @@ func get(tx *sql.Tx, key string) (Task, bool, error) {
 	var t Task
 	var submit, real int64
 	err := tx.QueryRow(`SELECT key, source, job_id, process, name, workdir, status, exit, submit_ms, realtime_ms,
-		cpu_pct, peak_rss, req_cpus, req_mem FROM tasks WHERE key = ?`, key).Scan(&t.Key, &t.Source, &t.JobID, &t.Process,
-		&t.Name, &t.WorkDir, &t.Status, &t.Exit, &submit, &real, &t.CPUPct, &t.PeakRSS, &t.ReqCPUs, &t.ReqMem)
+		cpu_pct, peak_rss, req_cpus, req_mem, launch_dir, run, run_how FROM tasks WHERE key = ?`, key).Scan(&t.Key, &t.Source, &t.JobID, &t.Process,
+		&t.Name, &t.WorkDir, &t.Status, &t.Exit, &submit, &real, &t.CPUPct, &t.PeakRSS, &t.ReqCPUs, &t.ReqMem,
+		&t.LaunchDir, &t.Run, &t.RunHow)
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, false, nil
 	}
@@ -263,7 +286,12 @@ func get(tx *sql.Tx, key string) (Task, bool, error) {
 	return t, err == nil, err
 }
 
-// fill takes from old what t does not know.
+// linkRank orders how a task's run is known: a better link replaces a
+// worse one, never the other way.
+var linkRank = map[string]int{"time": 1, "trace": 2, "log": 3}
+
+// fill takes from old what t does not know. A -resume's CACHED line for a
+// task does not replace what the run that ran it said.
 func fill(t, old Task) Task {
 	str := func(a, b string) string {
 		if a == "" {
@@ -271,6 +299,13 @@ func fill(t, old Task) Task {
 		}
 		return a
 	}
+	if t.Status == "CACHED" && old.Status != "" {
+		t.Status = old.Status
+	}
+	if linkRank[t.RunHow] < linkRank[old.RunHow] || t.Run == "" {
+		t.Run, t.RunHow = old.Run, old.RunHow
+	}
+	t.LaunchDir = str(t.LaunchDir, old.LaunchDir)
 	t.JobID, t.Name, t.WorkDir = str(t.JobID, old.JobID), str(t.Name, old.Name), str(t.WorkDir, old.WorkDir)
 	t.Status, t.Exit, t.Process = str(t.Status, old.Status), str(t.Exit, old.Exit), str(t.Process, old.Process)
 	if t.Submit.IsZero() {
@@ -311,7 +346,7 @@ func durMs(d time.Duration) int64 {
 // Tasks are all the cached tasks, newest first.
 func (c *Cache) Tasks() ([]Task, error) {
 	rows, err := c.db.Query(`SELECT key, source, job_id, process, name, workdir, status, exit, submit_ms, realtime_ms,
-		cpu_pct, peak_rss, req_cpus, req_mem FROM tasks ORDER BY submit_ms DESC, key`)
+		cpu_pct, peak_rss, req_cpus, req_mem, launch_dir, run, run_how FROM tasks ORDER BY submit_ms DESC, key`)
 	if err != nil {
 		return nil, lockHint(c.path, err)
 	}
@@ -321,7 +356,7 @@ func (c *Cache) Tasks() ([]Task, error) {
 		var t Task
 		var submit, real int64
 		if err := rows.Scan(&t.Key, &t.Source, &t.JobID, &t.Process, &t.Name, &t.WorkDir, &t.Status, &t.Exit,
-			&submit, &real, &t.CPUPct, &t.PeakRSS, &t.ReqCPUs, &t.ReqMem); err != nil {
+			&submit, &real, &t.CPUPct, &t.PeakRSS, &t.ReqCPUs, &t.ReqMem, &t.LaunchDir, &t.Run, &t.RunHow); err != nil {
 			return nil, err
 		}
 		if submit > 0 {
@@ -385,6 +420,58 @@ func (c *Cache) Sources() ([]Source, error) {
 		}
 		s.Imported = time.UnixMilli(at)
 		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// Run is a Nextflow run, as its launch dir's .nextflow/history says.
+type Run = nftrace.Run
+
+// PutRuns saves runs, replacing what was known of them (a run still going
+// gets its duration and status when it ends).
+func (c *Cache) PutRuns(runs []Run) error {
+	tx, err := c.db.Begin()
+	if err != nil {
+		return lockHint(c.path, err)
+	}
+	defer tx.Rollback()
+	for _, r := range runs {
+		_, err := tx.Exec(`INSERT OR REPLACE INTO runs (launch_dir, name, session, start_ms, duration_ms, status, revision, command, pipeline)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, r.LaunchDir, r.Name, r.Session, ms(r.Start), durMs(r.Duration), r.Status,
+			r.Revision, r.Command, r.Pipeline)
+		if err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return lockHint(c.path, err)
+	}
+	return nil
+}
+
+// Runs are the runs known, the latest first.
+func (c *Cache) Runs() ([]Run, error) {
+	rows, err := c.db.Query(`SELECT launch_dir, name, session, start_ms, duration_ms, status, revision, command, pipeline
+		FROM runs ORDER BY start_ms DESC, name`)
+	if err != nil {
+		return nil, lockHint(c.path, err)
+	}
+	defer rows.Close()
+	var out []Run
+	for rows.Next() {
+		var r Run
+		var start, d int64
+		if err := rows.Scan(&r.LaunchDir, &r.Name, &r.Session, &start, &d, &r.Status, &r.Revision, &r.Command, &r.Pipeline); err != nil {
+			return nil, err
+		}
+		if start > 0 {
+			r.Start = time.UnixMilli(start)
+		}
+		r.Duration = time.Duration(d) * time.Millisecond
+		if d < 0 {
+			r.Duration = -1
+		}
+		out = append(out, r)
 	}
 	return out, rows.Err()
 }

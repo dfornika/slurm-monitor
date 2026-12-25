@@ -15,6 +15,9 @@ type Found struct {
 	TaskDirs    int // task work dirs with a .command.trace read
 	Unreadable  int // files that could not be read or were not traces
 	FirstReason string
+
+	LaunchDir string // where the runs were launched, when found
+	Runs      []Run  // its .nextflow/history
 }
 
 // Find reads the Nextflow tasks under p (in fsys, without a leading /): a
@@ -97,6 +100,9 @@ func Find(fsys fs.FS, p string) (Found, error) {
 			}
 		}
 	}
+	if dir := LaunchDir(fsys, p); dir != "" {
+		linkRuns(fsys, dir, &f)
+	}
 	if len(f.Tasks) == 0 {
 		if f.FirstReason != "" {
 			return f, errors.New(f.FirstReason)
@@ -120,6 +126,9 @@ func merge(a, b Task) Task {
 		return x
 	}
 	a.WorkDir, a.JobID, a.Name = str(a.WorkDir, b.WorkDir), str(a.JobID, b.JobID), str(a.Name, b.Name)
+	if a.Status == "CACHED" { // a -resume's line for it: the run that ran it says more
+		a.Status = ""
+	}
 	a.Status, a.Exit = str(a.Status, b.Status), str(a.Exit, b.Exit)
 	if a.Submit.IsZero() {
 		a.Submit = b.Submit

@@ -124,7 +124,7 @@ func roundUpGiB(b float64) int64 {
 func (m Model) effTasks() []cache.Task {
 	var out []cache.Task
 	for _, t := range m.eff {
-		if matches(m.query, t.Process, t.Name, t.JobID) {
+		if m.inScope(t) && matches(m.query, t.Process, t.Name, t.JobID, t.Run) {
 			out = append(out, t)
 		}
 	}
@@ -138,7 +138,7 @@ var effSorts = []struct {
 	{"memory to spare", func(a, b procStat) int {
 		return cmp.Or(cmp.Compare(spare(b), spare(a)), cmp.Compare(a.process, b.process))
 	}},
-	{"runs", func(a, b procStat) int { return cmp.Or(cmp.Compare(b.runs, a.runs), cmp.Compare(a.process, b.process)) }},
+	{"tasks", func(a, b procStat) int { return cmp.Or(cmp.Compare(b.runs, a.runs), cmp.Compare(a.process, b.process)) }},
 	{"process", func(a, b procStat) int { return cmp.Compare(a.process, b.process) }},
 	{"CPU efficiency", func(a, b procStat) int {
 		return cmp.Or(cmp.Compare(a.cpuEff, b.cpuEff), cmp.Compare(a.process, b.process))
@@ -169,7 +169,7 @@ func (m Model) computeEff() []procStat {
 func (m Model) computeEffTasks() []cache.Task {
 	var out []cache.Task
 	for _, t := range m.eff {
-		if t.Process == m.effProc && matches(m.query, t.Name, t.JobID, t.Status) {
+		if t.Process == m.effProc && m.inScope(t) && matches(m.query, t.Name, t.JobID, t.Status, t.Run) {
 			out = append(out, t)
 		}
 	}
@@ -224,7 +224,7 @@ func clock(d time.Duration) string {
 
 var effColumns = []column{
 	{name: "PROCESS", w: 16, flex: true, mid: true},
-	{name: "RUNS", w: 5, right: true, rank: 95},
+	{name: "TASKS", w: 5, right: true, rank: 95},
 	{name: "CPUS", w: 4, right: true, rank: 90},
 	{name: "CPU USE", w: 7, right: true, rank: 80},
 	{name: "EFF", w: 4, right: true, rank: 85},
@@ -247,11 +247,12 @@ var effTaskColumns = []column{
 	{name: "PEAK RSS", w: 8, right: true, rank: 95},
 	{name: "TIME", w: 10, right: true, rank: 80},
 	{name: "SUBMITTED", w: 12, rank: 40},
+	{name: "RUN", w: 18, rank: 50},
 }
 
 func effVals(p procStat) map[string]string {
 	return map[string]string{
-		"PROCESS": p.process, "RUNS": strconv.Itoa(p.runs), "CPUS": intOrBlank(p.reqCPUs), "CPU USE": cpus(p.cpuUse),
+		"PROCESS": p.process, "TASKS": strconv.Itoa(p.runs), "CPUS": intOrBlank(p.reqCPUs), "CPU USE": cpus(p.cpuUse),
 		"EFF": pct(p.cpuEff), "→ CPUS": intOrBlank(p.suggestCPUs), "MEM": gib(p.reqMem), "PEAK MED": gib(p.peakMed),
 		"PEAK MAX": gib(p.peakMax), "→ MEM": gib(p.suggestMem), "TIME MED": clock(p.timeMed),
 	}
@@ -269,6 +270,7 @@ func effTaskVals(t cache.Task) map[string]string {
 	return map[string]string{
 		"TASK": t.Name, "JOBID": t.JobID, "FROM": t.Source, "STATUS": t.Status, "CPUS": intOrBlank(t.ReqCPUs),
 		"CPU USE": use, "MEM": gib(t.ReqMem), "PEAK RSS": gib(t.PeakRSS), "TIME": clock(t.Realtime), "SUBMITTED": sub,
+		"RUN": runText(t),
 	}
 }
 
@@ -278,6 +280,7 @@ type (
 	effMsg struct {
 		tasks   []cache.Task
 		sources []cache.Source
+		runs    []cache.Run
 		err     error
 	}
 	importMsg struct {
@@ -299,7 +302,11 @@ func (m Model) loadEff() tea.Cmd {
 			return effMsg{err: err}
 		}
 		srcs, err := c.Sources()
-		return effMsg{ts, srcs, err}
+		if err != nil {
+			return effMsg{err: err}
+		}
+		runs, err := c.Runs()
+		return effMsg{ts, srcs, runs, err}
 	}
 }
 
@@ -375,7 +382,7 @@ func Import(db string, files fs.FS, p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return importNote(a, found.TraceFiles, found.TaskDirs, found.Unreadable, found.Path), nil
+	return importNote(a, found.TraceFiles, found.TaskDirs, found.Unreadable, found.Path) + runsNote(found.Found), nil
 }
 
 // imported is what importTasks found under a path, and the path as kept.
@@ -402,8 +409,11 @@ func importTasks(db string, files fs.FS, p string) (cache.Added, imported, error
 	tasks := make([]cache.Task, len(found.Tasks))
 	for i, t := range found.Tasks {
 		tasks[i] = cache.FromTrace(t)
+		if t.Run != "" {
+			tasks[i].LaunchDir = found.LaunchDir
+		}
 	}
-	a, err := put(db, tasks, p)
+	a, err := cache.Save(db, tasks, p, cache.WriterWait, found.Runs...)
 	return a, imported{found, p}, err
 }
 
@@ -497,6 +507,10 @@ func (m Model) saveAcct(jobs []slurm.HistJob) tea.Cmd {
 
 // effKey handles the Efficiency tab's own keys; ok is false for the rest.
 func (m Model) effKey(key string, text string) (tea.Model, tea.Cmd, bool) {
+	if m.runsOpen {
+		nm, cmd := m.runsKey(key)
+		return nm, cmd, true
+	}
 	if m.importing {
 		m.importHint = nil
 		switch key {
@@ -540,6 +554,18 @@ func (m Model) effKey(key string, text string) (tea.Model, tea.Cmd, bool) {
 		return m, nil, true
 	}
 	switch key {
+	case "R":
+		m.runsOpen, m.runsCur = true, 0
+		for i, e := range m.runEntries() {
+			if e.scope == m.effScope {
+				m.runsCur = i
+			}
+		}
+		return m, nil, true
+	case "+", "-":
+		m.effDays = stepWindow(m.effDays, key == "+")
+		m.selKey[effTab], m.selIdx[effTab] = "", 0
+		return m, nil, true
 	case "i":
 		// start from the path imported last, to import it again or edit it
 		m.importing, m.importText, m.importPick, m.importHint = true, "", -1, nil
@@ -581,6 +607,9 @@ func (m Model) effKey(key string, text string) (tea.Model, tea.Cmd, bool) {
 }
 
 func (m Model) effView(width, rows int) (string, string) {
+	if m.runsOpen {
+		return m.runsView(width, rows)
+	}
 	ttl := title.Render("Efficiency")
 	if m.effProc != "" {
 		ttl += "  " + bold.Render(m.effProc)
@@ -595,8 +624,9 @@ func (m Model) effView(width, rows int) (string, string) {
 	lines := []string{headings(cols, m.curCol(effTab))}
 	if m.effProc == "" {
 		ps := m.memo(effTab).rows.([]procStat)
-		ttl += "  " + countText(len(ps), "process", "processes") + dim.Render(fmt.Sprintf(" · %d tasks · → is the suggested request · sort: %s",
-			len(m.effTasks()), effSorts[m.sorts[effTab]%len(effSorts)].name))
+		ts := m.effTasks()
+		ttl += "  " + countText(len(ps), "process", "processes") + dim.Render(fmt.Sprintf(" · %d tasks · %s%s · → is the suggested request · sort: %s",
+			len(ts), m.scopeText(), linkNote(ts), effSorts[m.sorts[effTab]%len(effSorts)].name))
 		for i := start; i < end; i++ {
 			v := effVals(ps[i])
 			if i == sel {
@@ -616,7 +646,7 @@ func (m Model) effView(width, rows int) (string, string) {
 		}
 	} else {
 		ts := m.memo(effTab).rows.([]cache.Task)
-		ttl += "  " + countText(len(ts), "task", "tasks") + dim.Render(" · esc back")
+		ttl += "  " + countText(len(ts), "task", "tasks") + dim.Render(" · "+m.scopeText()+linkNote(ts)+" · esc back")
 		for i := start; i < end; i++ {
 			v := effTaskVals(ts[i])
 			if i == sel {
@@ -640,4 +670,16 @@ func (m Model) effView(width, rows int) (string, string) {
 		lines = append(lines, dim.Render(note))
 	}
 	return ttl, strings.Join(lines, "\n")
+}
+
+// runText is the run a task ran in, with ~ when that was inferred from
+// when it ran.
+func runText(t cache.Task) string {
+	switch {
+	case t.Run == "":
+		return ""
+	case t.RunHow == nftrace.LinkTime:
+		return "~" + t.Run
+	}
+	return t.Run
 }

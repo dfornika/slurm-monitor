@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -128,29 +129,69 @@ func TestSources(t *testing.T) {
 	c.Close()
 }
 
-// A cache from before sources were kept (schema 1) gains the table and
+// A cache from the first schema gains the later tables and columns, and
 // keeps its tasks.
 func TestMigrateFromSchema1(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cache.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{migrations[0],
+		`INSERT INTO tasks (key, source, process, name, imported_ms) VALUES ('nf:ab/123456', 'nextflow', 'P', 'P (s1)', 1)`,
+		`PRAGMA user_version = 1`} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
 	c, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Put([]Task{{Key: "nf:ab/123456", Source: "nextflow", Process: "P", Name: "P (s1)",
-		Realtime: -1, CPUPct: -1, PeakRSS: -1, ReqCPUs: 2, ReqMem: -1}}); err != nil {
-		t.Fatal(err)
-	}
-	c.db.Exec(`DROP TABLE sources`)
-	c.db.Exec(`PRAGMA user_version = 1`)
-	c.Close()
-	c, err = Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
 	defer c.Close()
+	ts, err := c.Tasks()
+	if err != nil || len(ts) != 1 || ts[0].Run != "" {
+		t.Errorf("after the migration: %+v, %v", ts, err)
+	}
+	if err := c.AddSource("/x", 1); err != nil {
+		t.Error(err)
+	}
+	if err := c.PutRuns([]Run{{LaunchDir: "/r", Name: "big_bassi", Duration: -1}}); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestRunsAndLinks(t *testing.T) {
+	c := open(t)
+	start := time.Date(2026, 12, 25, 10, 25, 41, 0, time.Local)
+	runs := []Run{{LaunchDir: "/r", Name: "stupefied_celsius", Session: "s", Start: start, Duration: time.Hour, Status: "OK",
+		Pipeline: "/code/threshold"}, {LaunchDir: "/r", Name: "big_bassi", Start: start.Add(2 * time.Hour), Duration: -1}}
+	if err := c.PutRuns(runs); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Runs()
+	if err != nil || len(got) != 2 || got[0].Name != "big_bassi" || got[0].Duration != -1 || !got[1].Start.Equal(start) ||
+		got[1].Pipeline != "/code/threshold" {
+		t.Errorf("%+v, %v", got, err)
+	}
+	task := func(run, how, status string) Task {
+		return Task{Key: "nf:ab/123456", Source: "nextflow", Process: "P", Name: "P (s1)", Status: status,
+			Realtime: -1, CPUPct: -1, PeakRSS: -1, ReqCPUs: -1, ReqMem: -1, LaunchDir: "/r", Run: run, RunHow: how}
+	}
+	c.Put([]Task{task("stupefied_celsius", "log", "COMPLETED")})
+	// a resumed run's trace lists it as CACHED, linked by time to itself:
+	// the run that ran it, and its status, stay
+	c.Put([]Task{task("big_bassi", "time", "CACHED")})
 	ts, _ := c.Tasks()
-	if err := c.AddSource("/x", 1); err != nil || len(ts) != 1 {
-		t.Errorf("after the migration: %d tasks, %v", len(ts), err)
+	if ts[0].Run != "stupefied_celsius" || ts[0].RunHow != "log" || ts[0].Status != "COMPLETED" {
+		t.Errorf("%+v", ts[0])
+	}
+	// a better link replaces a worse one
+	c.Put([]Task{task("big_bassi", "time", "")})
+	c.Put([]Task{task("x", "trace", "")})
+	if ts, _ := c.Tasks(); ts[0].Run != "stupefied_celsius" {
+		t.Errorf("a trace link should not replace a log link: %+v", ts[0])
 	}
 }
 
