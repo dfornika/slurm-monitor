@@ -28,9 +28,9 @@ func TestLoadCell(t *testing.T) {
 		n       slurm.Node
 		on, off string
 	}{
-		{slurm.Node{Load: 32, CPUsTotal: 64}, "━━━─── 32.0", "32.0"},
-		{slurm.Node{Load: 0.1, CPUsTotal: 64}, "━───── 0.1", "0.1"}, // a little load shows
-		{slurm.Node{Load: 0, CPUsTotal: 64}, "────── 0.0", "0.0"},
+		{slurm.Node{Load: 32, CPUsTotal: 64}, "━━━───  32.0", "32.0"},
+		{slurm.Node{Load: 0.1, CPUsTotal: 64}, "━─────   0.1", "0.1"}, // a little load shows
+		{slurm.Node{Load: 0, CPUsTotal: 64}, "──────   0.0", "0.0"},
 		{slurm.Node{Load: 200, CPUsTotal: 64}, "━━━━━━ 200.0", "200.0"}, // full, not past it
 		{slurm.Node{Load: 3, CPUsTotal: 0}, "3.0", "3.0"},               // no CPU count: the number
 		{slurm.Node{Load: -1, CPUsTotal: 64}, "-", "-"},
@@ -48,10 +48,10 @@ func TestLoadCell(t *testing.T) {
 	// the colour follows the levels given
 	n := slurm.Node{Load: 40, CPUsTotal: 64} // 0.625 per CPU
 	hot := New(Options{LoadMeter: true, LoadLevels: [3]float64{0.3, 0.5, 0.6}})
-	if hot.loadCell(n, false) != loadSty[3].Render("━━━━")+trackSty.Render("──")+" 40.0" {
+	if hot.loadCell(n, false) != loadSty[3].Render("━━━━")+trackSty.Render("──")+"  40.0" {
 		t.Errorf("not red: %q", hot.loadCell(n, false))
 	}
-	if on.loadCell(n, false) != loadSty[0].Render("━━━━")+trackSty.Render("──")+" 40.0" {
+	if on.loadCell(n, false) != loadSty[0].Render("━━━━")+trackSty.Render("──")+"  40.0" {
 		t.Errorf("not green: %q", on.loadCell(n, false))
 	}
 }
@@ -66,7 +66,7 @@ func TestNodesWithTheLoadMeter(t *testing.T) {
 		s := screen(m)
 		for _, l := range strings.Split(s, "\n") {
 			if strings.Contains(l, "node01 ") {
-				if has := strings.Contains(l, "─ 37.5") || strings.Contains(l, "━ 37.5"); has != meter {
+				if has := strings.Contains(l, "─  37.5") || strings.Contains(l, "━  37.5"); has != meter {
 					t.Errorf("meter %v: %q", meter, l)
 				}
 			}
@@ -115,5 +115,52 @@ func TestPriorityColumnsFollowTheQueue(t *testing.T) {
 	got := strings.Join(names, " ")
 	if !strings.HasPrefix(got, "JOBID USER PARTITION NAME PRIORITY") || !strings.HasSuffix(got, "REASON") {
 		t.Errorf("Priority's columns: %s", got)
+	}
+}
+
+// The bars line up whatever the number of digits in the load (Dan saw
+// 16.2's bar sit left of 7.3's), and the selected row keeps its colours.
+func TestLoadMeterLinesUp(t *testing.T) {
+	m := New(Options{Runner: slurm.Demo(), LoadMeter: true})
+	m.width, m.height, m.sized = 140, 30, true
+	m.tab = nodesTab
+	nodes := []slurm.Node{
+		{Name: "a01", State: "mixed", CPUsAlloc: 60, CPUsTotal: 256, Load: 16.2, MemoryMB: 1024},
+		{Name: "a02", State: "mixed", CPUsAlloc: 48, CPUsTotal: 256, Load: 7.3, MemoryMB: 1024},
+		{Name: "a03", State: "mixed", CPUsAlloc: 48, CPUsTotal: 64, Load: 128, MemoryMB: 1024},
+		{Name: "a04", State: "idle", CPUsTotal: 8, Load: 0.05, MemoryMB: 1024},
+	}
+	next, _ := m.Update(nodesMsg{nodes: nodes})
+	m = next.(Model)
+	at := map[string][2]int{}
+	for _, l := range strings.Split(screen(m), "\n") {
+		for _, n := range nodes {
+			if strings.Contains(l, n.Name+" ") {
+				r := []rune(l)
+				// where the LOAD bar starts and where its number ends
+				memAt := strings.Index(l, "1G")
+				bar := -1
+				for i := len(r) - 1; i > 0; i-- {
+					if (r[i] == '━' || r[i] == '─') && r[i-1] == ' ' {
+						bar = i
+						break
+					}
+				}
+				at[n.Name] = [2]int{bar, len([]rune(l[:memAt]))}
+			}
+		}
+	}
+	if len(at) != len(nodes) {
+		t.Fatalf("rows found: %v\n%s", at, screen(m))
+	}
+	for name, p := range at {
+		if p != at["a01"] {
+			t.Errorf("%s: bar at %d, memory at %d; a01's at %v\n%s", name, p[0], p[1], at["a01"], screen(m))
+		}
+	}
+	sel := strings.Split(m.render(), "\n")[3] // the first row, selected
+	green, _, _ := strings.Cut(loadSty[0].Render("━"), "━")
+	if !strings.Contains(sel, green+"━") {
+		t.Errorf("the selected row's LOAD bar lost its colour: %q", sel)
 	}
 }

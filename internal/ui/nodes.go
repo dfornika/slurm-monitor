@@ -143,7 +143,7 @@ func meter(used, total, w int, kind string) string {
 	return colored(kind, strings.Repeat("━", n)) + trackSty.Render(strings.Repeat("─", w-n))
 }
 
-// The LOAD meter: loadMeterW cells, then the load.
+// The LOAD meter: loadMeterW cells, a space, then the load, 5 wide.
 const loadMeterW = 6
 
 // defaultLoadLevels are where the LOAD meter turns from green to yellow,
@@ -172,6 +172,9 @@ func (m Model) loadCell(n slurm.Node, plain bool) string {
 	if !m.loadMeter || n.CPUsTotal <= 0 {
 		return num
 	}
+	// the number in a fixed width, so the bars line up whatever the load
+	// (up to 999.9)
+	num = fmt.Sprintf("%5s", num)
 	per := n.Load / float64(n.CPUsTotal)
 	fill := min(loadMeterW, int(math.Ceil(per*loadMeterW))) // a little load still shows
 	bar, rest := strings.Repeat("━", fill), strings.Repeat("─", loadMeterW-fill)
@@ -233,8 +236,14 @@ func (m Model) nodesView(width, rows int) (string, string) {
 		kind := nodeKind(n.BaseState())
 		vals := m.nodeVals(n)
 		if i == sel {
-			vals[""] = meterPlain(n.CPUsAlloc, n.CPUsTotal, 10)
-			lines = append(lines, selSty.Render(padR(cells(cols, vals), width)))
+			if m.plain { // reverse video: coloured bars would turn into blocks
+				vals[""] = meterPlain(n.CPUsAlloc, n.CPUsTotal, 10)
+				lines = append(lines, selSty.Render(padR(cells(cols, vals), width)))
+				continue
+			}
+			vals[""] = meter(n.CPUsAlloc, n.CPUsTotal, 10, "busy")
+			vals["LOAD"] = m.loadCell(n, false)
+			lines = append(lines, onSelection(padR(cells(cols, vals), width)))
 			continue
 		}
 		vals["STATE"] = colored(kind, n.State)
