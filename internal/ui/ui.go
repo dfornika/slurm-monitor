@@ -109,6 +109,7 @@ type Model struct {
 	pick      int
 	help      bool
 	detail    detailState // Queue: the job detail pane (enter)
+	detailMax bool        // the details take the whole pane (z), not a panel
 
 	colW    [nTabs]map[string]int // column widths the user set, by name
 	fit     [nTabs]bool           // the widths are auto-fitted (=)
@@ -133,8 +134,11 @@ type Model struct {
 	effProc    string // Efficiency: the process whose tasks are shown, or ""
 	importing  bool   // typing a path to import
 	importText string
-	effNote    string // what the last import did
-	effBusy    bool   // an import is running
+	importPick int            // which of sources the prompt shows (-1: none)
+	importHint []string       // Tab's matches, when it could not choose
+	sources    []cache.Source // the paths imported, the latest first
+	effNote    string         // what the last import did
+	effBusy    bool           // an import is running
 
 	sized         bool // the terminal's size is known
 	width, height int
@@ -263,17 +267,22 @@ func (m Model) fetch(t tab) tea.Cmd {
 }
 
 // poll runs the shown tab's command if it is due and not running already.
-// Only the shown tab is polled. The job detail pane polls on its own.
+// Only the shown tab is polled. The job detail pane polls on its own (and
+// as a panel, beside the queue).
 func (m *Model) poll() tea.Cmd {
-	if m.tab == queueTab && m.detail.open {
+	if m.full() {
 		return m.pollDetail()
+	}
+	var detail tea.Cmd
+	if m.split() {
+		detail = m.pollDetail()
 	}
 	f := &m.feeds[m.tab]
 	if f.busy || m.now.Before(f.next) {
-		return nil
+		return detail
 	}
 	f.busy = true
-	return m.fetch(m.tab)
+	return tea.Batch(m.fetch(m.tab), detail)
 }
 
 // refetch makes t's command due now.
@@ -331,6 +340,9 @@ func (m Model) Init() tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(msg)
 	nm := next.(Model)
+	if c := nm.follow(); c != nil {
+		cmd = tea.Batch(cmd, c)
+	}
 	// keep the table where it is, with the selection in view
 	nm.top[nm.tab], _ = window(nm.top[nm.tab], nm.cursor(), nm.rowCount(), nm.tableRows())
 	return nm, cmd
@@ -364,7 +376,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case effMsg:
 		m.now = time.Now()
 		if m.done(effTab, msg.err) {
-			m.eff = msg.tasks
+			m.eff, m.sources = msg.tasks, msg.sources
 		}
 	case importMsg:
 		m.effBusy = false
@@ -406,11 +418,25 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.done(priorityTab, msg.err) {
 			m.prios = msg.prios
 		}
+	case followMsg:
+		m.now = time.Now()
+		cmd := m.gotFollow(msg)
+		return m, cmd
 	case jobMsg:
 		m.now = time.Now()
 		m.gotJob(msg)
 	case logMsg:
 		m.gotLog(msg)
+	case tea.PasteMsg: // a bracketed paste: into the line being typed, if any
+		switch {
+		case m.importing:
+			m.importText += pasted(msg.Content)
+			m.importHint = nil
+		case m.searching:
+			m.query += pasted(msg.Content)
+			m.selKey[m.tab], m.selIdx[m.tab] = "", 0
+		}
+		return m, nil
 	case tea.KeyPressMsg:
 		return m.key(msg)
 	case tea.MouseClickMsg:
@@ -565,7 +591,7 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			cmd := m.poll()
 			return m, cmd
 		}
-	case "enter":
+	case "enter", "d":
 		if m.tab == queueTab && n > 0 {
 			return m.openDetail(m.keyAt(i))
 		}
@@ -648,7 +674,7 @@ func (m Model) paneH() int { return max(3, m.height-chromeH) }
 
 // tableRows is how many data rows the pane shows (less its borders and the
 // column headings).
-func (m Model) tableRows() int { return max(1, m.paneH()-3) }
+func (m Model) tableRows() int { return max(1, m.mainH()-3) }
 
 // View renders the screen.
 func (m Model) View() tea.View {
@@ -677,7 +703,7 @@ func (m Model) render() string {
 		ttl, body = title.Render("Keys"), helpText
 	case m.picking:
 		ttl, body = m.pickerView(m.paneH() - 2)
-	case m.tab == queueTab && m.detail.open:
+	case m.full():
 		ttl, body = m.detailView(inner, m.paneH()-2)
 	case m.tab == queueTab:
 		ttl, body = m.queueView(inner, m.tableRows())
@@ -692,10 +718,13 @@ func (m Model) render() string {
 	}
 	lines := []string{
 		truncANSI(m.tabBar(), w),
-		pane(ttl, body, w, m.paneH()-2),
-		truncANSI(m.statusBar(), w),
-		truncANSI(m.keysLine(), w),
+		pane(ttl, body, w, m.mainH()-2),
 	}
+	if m.split() {
+		dt, db := m.detailView(inner, m.panelH()-2)
+		lines = append(lines, pane(dt, db, w, m.panelH()-2))
+	}
+	lines = append(lines, truncANSI(m.statusBar(), w), truncANSI(m.keysLine(), w))
 	return lipgloss.JoinVertical(lipgloss.Left, lines...)
 }
 
@@ -734,7 +763,7 @@ func tabAt(x int) tab {
 func (m Model) statusBar() string {
 	f := m.feeds[m.tab]
 	cmd := tabCmds[m.tab]
-	if m.tab == queueTab && m.detail.open {
+	if m.full() {
 		f, cmd = m.detail.feed, "scontrol"
 	}
 	parts := []string{}
@@ -745,7 +774,7 @@ func (m Model) statusBar() string {
 		parts = append(parts, accentSty.Render(m.mode))
 	}
 	every := m.every[m.tab]
-	if m.tab == queueTab && m.detail.open {
+	if m.full() {
 		every = m.detailEvery
 	}
 	switch {
@@ -753,6 +782,8 @@ func (m Model) statusBar() string {
 		parts = append(parts, "running "+cmd+"…")
 	case !f.at.IsZero() && every > 0:
 		parts = append(parts, fmt.Sprintf("%s refreshed %s, every %s", cmd, f.at.Format("15:04:05"), short(every)))
+	case !f.at.IsZero() && m.tab == effTab:
+		parts = append(parts, fmt.Sprintf("cache read %s (r reads it again; i, I read the runs' files)", f.at.Format("15:04:05")))
 	case !f.at.IsZero():
 		parts = append(parts, fmt.Sprintf("%s refreshed %s (r again)", cmd, f.at.Format("15:04:05")))
 	}
@@ -799,24 +830,31 @@ func (m Model) keysLine() string {
 	switch {
 	case m.searching:
 		return bold.Render("filter: "+m.query+"▏") + "  " + dim.Render("enter keep · esc clear")
+	case m.importing && len(m.importHint) > 0:
+		return bold.Render("import from: "+m.importText+"▏") + "  " + dim.Render(strings.Join(m.importHint, "  "))
 	case m.importing:
-		return bold.Render("import from: "+m.importText+"▏") + "  " + dim.Render("a trace.txt, a run's launch or work dir, or a task's work dir · enter import · esc cancel")
+		return bold.Render("import from: "+m.importText+"▏") + "  " +
+			dim.Render("a trace.txt, or a run's launch, work or task dir · tab complete · ↑/↓ earlier paths · ctrl+u clear · enter import · esc cancel")
 	case m.picking:
 		return dim.Render("↑/↓ select · enter show · esc back")
 	case m.help:
 		return dim.Render("any key: back · q quit")
-	case m.colMode && !(m.tab == queueTab && m.detail.open):
+	case m.colMode && !m.full():
 		return dim.Render("[ ] column · < > narrower, wider · = fit to contents · esc done")
-	case m.tab == queueTab && m.detail.open && m.detail.log != "":
-		return dim.Render("↑/↓ scroll · l stdout · e stderr · esc back to the job · r refresh · q quit")
-	case m.tab == queueTab && m.detail.open:
-		return dim.Render("↑/↓ scroll · l stdout · e stderr · r refresh · esc back · q quit")
+	case m.split() && m.detail.log != "":
+		return dim.Render("↑/↓ move · J/K scroll · l stdout · e stderr · esc back to the job · z maximise · r refresh · q quit")
+	case m.split():
+		return dim.Render("↑/↓ move · J/K scroll · l stdout · e stderr · z maximise · enter close · / filter · s sort · q quit")
+	case m.full() && m.detail.log != "":
+		return dim.Render("↑/↓ scroll · l stdout · e stderr · esc back to the job · z panel · r refresh · q quit")
+	case m.full():
+		return dim.Render("↑/↓ scroll · l stdout · e stderr · z panel · r refresh · esc back · q quit")
 	case m.tab == queueTab:
-		return dim.Render("↑/↓ move · enter job · m my jobs · u user · / filter · s sort · r refresh · = fit · tab next · ? help · q quit")
+		return dim.Render("↑/↓ move · enter details · m my jobs · u user · / filter · s sort · r refresh · = fit · tab next · ? help · q quit")
 	case m.tab == effTab && m.effProc != "":
-		return dim.Render("↑/↓ move · esc back to processes · / filter · i import · h History's jobs · r reload · q quit")
+		return dim.Render("↑/↓ move · esc back to processes · / filter · i import · I import all again · h History's jobs · r reread · q quit")
 	case m.tab == effTab:
-		return dim.Render("↑/↓ move · enter tasks · i import a Nextflow run · h History's jobs · / filter · s sort · r reload · q quit")
+		return dim.Render("↑/↓ move · enter tasks · i import a Nextflow run · I import all again · h History's jobs · / filter · s sort · r reread · q quit")
 	case m.tab == historyTab:
 		return dim.Render("↑/↓ move · m my jobs · u user · +/- time window · / filter · s sort · r refresh · ? help · q quit")
 	}
@@ -831,10 +869,15 @@ var helpText = strings.Join([]string{
 	"r              refresh now",
 	"m              Queue, History: my jobs only, or everyone's",
 	"u              Queue, History: pick a user whose jobs to show",
-	"enter          Queue: the selected job's details (esc back)",
+	"enter, d       Queue: the selected job's details, in a panel that follows",
+	"               the selection (enter, d or esc again: close it)",
+	"J/K, z         job details: scroll them; the whole pane, or back to a panel",
 	"l, e           job details: the end of its stdout, stderr",
 	"+, -           History: a longer or shorter time window",
 	"i, h           Efficiency: import a Nextflow run; History's jobs' traces",
+	"I              Efficiency: import every path imported before again (new",
+	"               tasks of runs still going); r only reads the cache again",
+	"               (in the prompt: tab completes, ↑/↓ earlier paths, paste works)",
 	"enter, esc     Efficiency: a process's tasks, and back",
 	"esc            clear the filter (and on Queue, the user)",
 	"[ ], < >       pick a column, make it narrower or wider",

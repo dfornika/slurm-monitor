@@ -7,7 +7,8 @@
 //
 // TAB is queue, nodes, history, priority or efficiency; WHO one user's jobs (* all
 // users, on History); SORT and SELECT numbers (the sort order, the selected
-// row); FLAGS a comma-separated list of help, picker, detail, process
+// row); FLAGS a comma-separated list of help, picker, detail (the job
+// detail panel), max (the details in the whole pane), process
 // (Efficiency: the selected process's tasks), stdout,
 // stderr (with detail: the job's output file) and hours=N (History's
 // window). Every part after the title may be left empty. With -text,
@@ -203,6 +204,8 @@ pre{background:` + defaultBg + `;padding:12px;border-radius:8px;overflow-x:auto;
 				o.Process = true
 			case flag == "detail":
 				o.Detail = true
+			case flag == "max":
+				o.Detail, o.DetailMax = true, true
 			case flag == "stdout" || flag == "stderr":
 				o.Detail, o.Log = true, flag
 			case strings.HasPrefix(flag, "hours="):

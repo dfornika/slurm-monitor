@@ -59,6 +59,76 @@ func (m Model) openDetail(id string) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// The job's details show in a panel under the queue, panelShare of the
+// pane and at least panelMin lines (borders included), when the pane has
+// panelRoom lines; else, or when maximised (z), they take the whole pane.
+const (
+	panelMin  = 9
+	panelRoom = 18
+)
+
+// split: the details are a panel under the queue.
+func (m Model) split() bool {
+	return m.tab == queueTab && m.detail.open && !m.detailMax && m.paneH() >= panelRoom
+}
+
+// full: the details take the whole pane.
+func (m Model) full() bool { return m.tab == queueTab && m.detail.open && !m.split() }
+
+// panelH is the detail panel's height (borders included), 0 without it. It
+// follows the terminal's height only, so the layout stays steady.
+func (m Model) panelH() int {
+	if !m.split() {
+		return 0
+	}
+	return max(panelMin, m.paneH()/3)
+}
+
+// mainH is the height of the tab's own pane (borders included).
+func (m Model) mainH() int { return m.paneH() - m.panelH() }
+
+// detailRows is how many lines of details show.
+func (m Model) detailRows() int {
+	if m.split() {
+		return m.panelH() - 2
+	}
+	return m.paneH() - 2
+}
+
+// followMsg asks for the job the panel now shows, once the selection has
+// stayed on it for followDelay (so scrolling through the queue does not
+// run scontrol for every row passed).
+type followMsg struct{ id string }
+
+const followDelay = 200 * time.Millisecond
+
+// follow points the panel at the selected job when the selection has moved
+// to another one, keeping the stream (stdout, stderr) shown.
+func (m *Model) follow() tea.Cmd {
+	if !m.split() || m.rowCount() == 0 {
+		return nil
+	}
+	id := m.keyAt(m.cursor())
+	if id == "" || id == m.detail.id {
+		return nil
+	}
+	log := m.detail.log
+	m.detail = detailState{open: true, id: id, log: log}
+	m.detail.feed.next = m.now.Add(followDelay) // the tick waits for the delay too
+	m.detail.logNext = m.now.Add(followDelay)
+	return tea.Tick(followDelay, func(time.Time) tea.Msg { return followMsg{id} })
+}
+
+// gotFollow fetches the job if the panel still shows it.
+func (m *Model) gotFollow(msg followMsg) tea.Cmd {
+	d := &m.detail
+	if !d.open || d.id != msg.id {
+		return nil
+	}
+	d.feed.next, d.logNext = m.now, m.now
+	return m.pollDetail()
+}
+
 func (m Model) fetchJob(id string) tea.Cmd {
 	r := m.runner
 	return func() tea.Msg {
@@ -168,13 +238,31 @@ func readError(err error) string {
 }
 
 // detailKey handles a key in the job detail pane. ok is false for keys it
-// leaves to the rest of the monitor (tabs, help, quit).
+// leaves to the rest of the monitor (tabs, help, quit, and in the panel the
+// queue's own keys: moving the selection follows it with the panel).
 func (m Model) detailKey(key string) (tea.Model, tea.Cmd, bool) {
 	d := &m.detail
-	page := max(1, m.paneH()-4)
+	page := max(1, m.detailRows()-2)
+	if m.split() {
+		switch key {
+		case "J", "shift+down":
+			key = "down"
+		case "K", "shift+up":
+			key = "up"
+		case "esc", "backspace", "enter", "d", "z", "l", "e", "r":
+		default:
+			return m, nil, false
+		}
+	}
 	switch key {
 	case "tab", "shift+tab", "1", "2", "3", "4", "5", "?", "q":
 		return m, nil, false
+	case "enter", "d":
+		m.detail = detailState{}
+		return m, nil, true
+	case "z":
+		m.detailMax = !m.detailMax
+		d.scroll = 0
 	case "esc", "backspace":
 		if d.log != "" {
 			d.log, d.scroll = "", 0
@@ -194,6 +282,11 @@ func (m Model) detailKey(key string) (tea.Model, tea.Cmd, bool) {
 		d.scroll = 0
 	case "r":
 		d.feed.next, d.logNext = m.now, m.now
+		if m.split() {
+			m.refetch(queueTab)
+			cmd := m.poll()
+			return m, cmd, true
+		}
 	case "down", "j":
 		d.scroll += m.scrollDir()
 	case "up", "k":
@@ -242,14 +335,14 @@ var detailGroups = []struct {
 
 // groupLines are the fields of the groups, one per line, under their
 // names (fields Slurm leaves empty are left out).
-func groupLines(rec slurm.Record, groups []int) []string {
+func groupLines(rec slurm.Record, groups []int, skip map[string]bool) []string {
 	var out []string
 	for _, gi := range groups {
 		g := detailGroups[gi]
 		var lines []string
 		for _, k := range g.fields {
 			v := rec.Get(k)
-			if v == "" || v == "(null)" || v == "None" && k != "Reason" || k == "ArrayJobId" && v == rec.Get("JobId") {
+			if skip[k] || v == "" || v == "(null)" || v == "None" && k != "Reason" || k == "ArrayJobId" && v == rec.Get("JobId") {
 				continue
 			}
 			if k == "JobState" {
@@ -268,26 +361,46 @@ func groupLines(rec slurm.Record, groups []int) []string {
 	return out
 }
 
-// detailLines lay the groups out for a pane `width` wide: Job and Times
-// beside Resources when there is room, the files (long paths) below.
-func detailLines(rec slurm.Record, width int) []string {
-	if width < 100 {
-		return groupLines(rec, []int{0, 1, 2, 3})
+// inQueueRow are the fields the panel leaves out: the queue's row above
+// it, and the panel's title, show them.
+var inQueueRow = map[string]bool{"JobId": true, "JobName": true, "UserId": true, "Partition": true}
+
+// detailLines lay the groups out for a pane `width` wide: Job, Times and
+// Resources side by side when there is room (Job and Times one above the
+// other when there is less), the files (long paths) below. skip are fields
+// to leave out.
+func detailLines(rec slurm.Record, width int, skip map[string]bool) []string {
+	g := func(groups ...int) []string { return groupLines(rec, groups, skip) }
+	var cols [][]string
+	switch {
+	case width >= 150:
+		cols = [][]string{g(0), g(1), g(2)}
+	case width >= 100:
+		cols = [][]string{g(0, 1), g(2)}
+	default:
+		return g(0, 1, 2, 3)
 	}
-	left, right := groupLines(rec, []int{0, 1}), groupLines(rec, []int{2})
-	half := width / 2
+	colW := width / len(cols)
 	var out []string
-	for i := range max(len(left), len(right)) {
-		var l, r string
-		if i < len(left) {
-			l = left[i]
+	for i := 0; ; i++ {
+		line, any := "", false
+		for c, lines := range cols {
+			l := ""
+			if i < len(lines) {
+				l, any = lines[i], true
+			}
+			if c < len(cols)-1 {
+				line += padR(truncANSI(l, colW-1), colW)
+			} else {
+				line += truncANSI(l, width-colW*c)
+			}
 		}
-		if i < len(right) {
-			r = right[i]
+		if !any {
+			break
 		}
-		out = append(out, padR(l, half)+truncANSI(r, width-half))
+		out = append(out, strings.TrimRight(line, " "))
 	}
-	return append(append(out, ""), groupLines(rec, []int{3})...)
+	return append(append(out, ""), g(3)...)
 }
 
 func (m Model) detailView(width, rows int) (string, string) {
@@ -307,7 +420,11 @@ func (m Model) detailView(width, rows int) (string, string) {
 		}
 		return ttl, dim.Render(note)
 	}
-	lines := detailLines(d.rec, width)
+	var skip map[string]bool
+	if m.split() {
+		skip = inQueueRow
+	}
+	lines := detailLines(d.rec, width, skip)
 	start := min(d.scroll, max(0, len(lines)-rows))
 	end := min(len(lines), start+rows)
 	return ttl + scrollNote(start, end, len(lines)), strings.Join(lines[start:end], "\n")

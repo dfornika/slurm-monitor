@@ -109,3 +109,47 @@ func TestAReportAloneKeepsTheRequest(t *testing.T) {
 		t.Errorf("%+v", ts[0])
 	}
 }
+
+func TestSources(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.db")
+	c, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.AddSource("/runs/a", 10)
+	time.Sleep(5 * time.Millisecond)
+	c.AddSource("/runs/b", 3)
+	time.Sleep(5 * time.Millisecond)
+	c.AddSource("/runs/a", 12) // again: now the latest, with its new count
+	s, err := c.Sources()
+	if err != nil || len(s) != 2 || s[0].Path != "/runs/a" || s[0].Tasks != 12 || s[1].Path != "/runs/b" {
+		t.Errorf("%+v, %v", s, err)
+	}
+	c.Close()
+}
+
+// A cache from before sources were kept (schema 1) gains the table and
+// keeps its tasks.
+func TestMigrateFromSchema1(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.db")
+	c, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Put([]Task{{Key: "nf:ab/123456", Source: "nextflow", Process: "P", Name: "P (s1)",
+		Realtime: -1, CPUPct: -1, PeakRSS: -1, ReqCPUs: 2, ReqMem: -1}}); err != nil {
+		t.Fatal(err)
+	}
+	c.db.Exec(`DROP TABLE sources`)
+	c.db.Exec(`PRAGMA user_version = 1`)
+	c.Close()
+	c, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ts, _ := c.Tasks()
+	if err := c.AddSource("/x", 1); err != nil || len(ts) != 1 {
+		t.Errorf("after the migration: %d tasks, %v", len(ts), err)
+	}
+}

@@ -239,8 +239,13 @@ func TestJobDetailAndLog(t *testing.T) {
 	next, _ = m.Update(m.fetchJob(id)())
 	m = next.(Model)
 	s := screen(m)
-	if !strings.Contains(s, "Job "+id) || !strings.Contains(s, "StdOut") || !strings.Contains(s, "WorkDir") {
-		t.Fatalf("detail:\n%s", s)
+	if !m.split() || !strings.Contains(s, "Job "+id) || !strings.Contains(s, "JobState") || !strings.Contains(s, "JOBID") || strings.Contains(s, "  JobName ") {
+		t.Fatalf("the panel, under the queue:\n%s", s)
+	}
+	m = send(m, "z") // the whole pane
+	s = screen(m)
+	if !m.full() || !strings.Contains(s, "StdOut") || !strings.Contains(s, "WorkDir") || strings.Contains(s, "JOBID") {
+		t.Fatalf("maximised:\n%s", s)
 	}
 	m = send(m, "l")
 	next, _ = m.Update(m.fetchLog()())
@@ -532,7 +537,12 @@ func TestEfficiency(t *testing.T) {
 
 func TestImportPromptTakesQ(t *testing.T) {
 	m := withCache(t)
-	m = send(m, "i", "q", "c")
+	m = send(m, "i")
+	if m.importText != slurm.DemoRun {
+		t.Errorf("the prompt should start from the path imported last: %q", m.importText)
+	}
+	next0, _ := m.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+	m = send(next0.(Model), "q", "c")
 	if !m.importing || m.importText != "qc" {
 		t.Fatalf("typing: %v %q", m.importing, m.importText)
 	}

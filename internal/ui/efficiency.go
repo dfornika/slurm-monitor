@@ -2,6 +2,7 @@ package ui
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math"
@@ -275,8 +276,9 @@ func effTaskVals(t cache.Task) map[string]string {
 
 type (
 	effMsg struct {
-		tasks []cache.Task
-		err   error
+		tasks   []cache.Task
+		sources []cache.Source
+		err     error
 	}
 	importMsg struct {
 		note string
@@ -293,12 +295,17 @@ func (m Model) loadEff() tea.Cmd {
 		}
 		defer c.Close()
 		ts, err := c.Tasks()
-		return effMsg{ts, err}
+		if err != nil {
+			return effMsg{err: err}
+		}
+		srcs, err := c.Sources()
+		return effMsg{ts, srcs, err}
 	}
 }
 
-// put saves tasks in the cache, as the one writer.
-func put(path string, tasks []cache.Task) (cache.Added, error) {
+// put saves tasks in the cache, as the one writer, and records source (if
+// not "") as imported.
+func put(path string, tasks []cache.Task, source string) (cache.Added, error) {
 	c, err := cache.Open(path)
 	if err != nil {
 		return cache.Added{}, err
@@ -309,7 +316,11 @@ func put(path string, tasks []cache.Task) (cache.Added, error) {
 		return cache.Added{}, err
 	}
 	defer unlock()
-	return c.Put(tasks)
+	a, err := c.Put(tasks)
+	if err == nil && source != "" {
+		err = c.AddSource(source, len(tasks))
+	}
+	return a, err
 }
 
 // importPath reads the Nextflow traces under p into the cache.
@@ -321,29 +332,93 @@ func (m Model) importPath(p string) tea.Cmd {
 	}
 }
 
+// reimport imports every path imported before again, so the cache has
+// what the runs have written since (r only reads the cache again).
+func (m Model) reimport() tea.Cmd {
+	path, files := m.cachePath, m.files
+	return func() tea.Msg {
+		note, err := ImportAgain(path, files)
+		return importMsg{note, err}
+	}
+}
+
+// ImportAgain imports every path the cache at db has imported before
+// again, and says what it did. files is as for Import.
+func ImportAgain(db string, files fs.FS) (string, error) {
+	c, err := cache.Open(db)
+	if err != nil {
+		return "", err
+	}
+	srcs, err := c.Sources()
+	c.Close()
+	if err != nil {
+		return "", err
+	}
+	if len(srcs) == 0 {
+		return "nothing imported yet", nil
+	}
+	var total cache.Added
+	var gone, failed []string
+	for _, s := range srcs {
+		a, _, err := importTasks(db, files, s.Path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			gone = append(gone, s.Path)
+		case err != nil:
+			failed = append(failed, s.Path+": "+err.Error())
+		}
+		total.New += a.New
+		total.Updated += a.Updated
+	}
+	note := fmt.Sprintf("imported %s again: %s (%d new, %d updated)",
+		countText(len(srcs), "path", "paths"), countText(total.New+total.Updated, "task", "tasks"), total.New, total.Updated)
+	if len(gone) > 0 {
+		note += fmt.Sprintf("; %d no longer there: %s", len(gone), strings.Join(gone, ", "))
+	}
+	if len(failed) > 0 {
+		return "", fmt.Errorf("%s; %s", note, strings.Join(failed, "; "))
+	}
+	return note, nil
+}
+
 // Import reads the Nextflow traces under p into the cache at db, and says
 // what it did. files is where p is read; nil is the file system, where a
 // relative p is taken from the current directory.
 func Import(db string, files fs.FS, p string) (string, error) {
+	a, found, err := importTasks(db, files, p)
+	if err != nil {
+		return "", err
+	}
+	return importNote(a, found.TraceFiles, found.TaskDirs, found.Unreadable, found.Path), nil
+}
+
+// imported is what importTasks found under a path, and the path as kept.
+type imported struct {
+	nftrace.Found
+	Path string
+}
+
+// importTasks reads the traces under p (~ being the home directory) into
+// the cache, and records p (made absolute) as imported.
+func importTasks(db string, files fs.FS, p string) (cache.Added, imported, error) {
+	p = strings.TrimSpace(p)
 	if files == nil {
 		files = os.DirFS("/")
+		p = expandHome(p)
 		if a, err := filepath.Abs(p); err == nil {
 			p = a
 		}
 	}
 	found, err := nftrace.Find(files, p)
 	if err != nil {
-		return "", err
+		return cache.Added{}, imported{Path: p}, err
 	}
 	tasks := make([]cache.Task, len(found.Tasks))
 	for i, t := range found.Tasks {
 		tasks[i] = cache.FromTrace(t)
 	}
-	a, err := put(db, tasks)
-	if err != nil {
-		return "", err
-	}
-	return importNote(a, found.TraceFiles, found.TaskDirs, found.Unreadable, p), nil
+	a, err := put(db, tasks, p)
+	return a, imported{found, p}, err
 }
 
 func importNote(a cache.Added, traces, dirs, bad int, from string) string {
@@ -426,7 +501,7 @@ func (m Model) importHistory() tea.Cmd {
 		if len(tasks) == 0 {
 			return importMsg{note: fmt.Sprintf("nothing new: %d of History's jobs had no readable .command.trace in their work dir", missing)}
 		}
-		a, err := put(path, tasks)
+		a, err := put(path, tasks, "")
 		if err != nil {
 			return importMsg{err: err}
 		}
@@ -463,7 +538,7 @@ func (m Model) saveAcct(jobs []slurm.HistJob) tea.Cmd {
 	}
 	path := m.cachePath
 	return func() tea.Msg {
-		put(path, tasks) // best effort
+		put(path, tasks, "") // best effort
 		return nil
 	}
 }
@@ -473,6 +548,7 @@ func (m Model) saveAcct(jobs []slurm.HistJob) tea.Cmd {
 // effKey handles the Efficiency tab's own keys; ok is false for the rest.
 func (m Model) effKey(key string, text string) (tea.Model, tea.Cmd, bool) {
 	if m.importing {
+		m.importHint = nil
 		switch key {
 		case "enter":
 			m.importing = false
@@ -488,6 +564,26 @@ func (m Model) effKey(key string, text string) (tea.Model, tea.Cmd, bool) {
 			if r := []rune(m.importText); len(r) > 0 {
 				m.importText = string(r[:len(r)-1])
 			}
+		case "ctrl+u":
+			m.importText = ""
+		case "ctrl+w": // the last part of the path
+			t := strings.TrimSuffix(m.importText, "/")
+			m.importText = t[:strings.LastIndexByte(t, '/')+1]
+		case "tab":
+			m.importText, m.importHint = complete(m.files, m.importText)
+		case "up", "down": // the paths imported before, the latest first
+			if len(m.sources) == 0 {
+				break
+			}
+			if key == "up" {
+				m.importPick = min(len(m.sources)-1, m.importPick+1)
+			} else {
+				m.importPick = max(-1, m.importPick-1)
+			}
+			m.importText = ""
+			if m.importPick >= 0 {
+				m.importText = m.sources[m.importPick].Path
+			}
 		default:
 			m.importText += text
 		}
@@ -495,7 +591,21 @@ func (m Model) effKey(key string, text string) (tea.Model, tea.Cmd, bool) {
 	}
 	switch key {
 	case "i":
-		m.importing = true
+		// start from the path imported last, to import it again or edit it
+		m.importing, m.importText, m.importPick, m.importHint = true, "", -1, nil
+		if len(m.sources) > 0 {
+			m.importText, m.importPick = m.sources[0].Path, 0
+		}
+		return m, nil, true
+	case "I":
+		switch {
+		case m.effBusy:
+		case len(m.sources) == 0:
+			m.effNote = "nothing imported yet: i imports a path"
+		default:
+			m.effNote, m.effBusy = "importing "+countText(len(m.sources), "path", "paths")+" again…", true
+			return m, m.reimport(), true
+		}
 		return m, nil, true
 	case "h":
 		if !m.effBusy {

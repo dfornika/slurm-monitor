@@ -164,3 +164,84 @@ func TestLoadMeterLinesUp(t *testing.T) {
 		t.Errorf("the selected row's LOAD bar lost its colour: %q", sel)
 	}
 }
+
+func TestDetailPanelFollowsTheSelection(t *testing.T) {
+	m := loaded(t)
+	m.height = 40
+	first := m.keyAt(m.cursor())
+	m = send(m, "enter")
+	if !m.split() || m.detail.id != first {
+		t.Fatalf("enter: split %v, id %q", m.split(), m.detail.id)
+	}
+	h := strings.Count(screen(m), "\n")
+	// down: the panel moves to the next job, and asks for it after a pause
+	next, cmd := m.Update(press("down"))
+	m = next.(Model)
+	second := m.keyAt(m.cursor())
+	if second == first || m.detail.id != second || m.detail.rec != nil || cmd == nil {
+		t.Fatalf("after down: id %q (want %q), cmd %v", m.detail.id, second, cmd != nil)
+	}
+	// a late answer for the first job is dropped
+	next, _ = m.Update(m.fetchJob(first)())
+	if m = next.(Model); m.detail.rec != nil {
+		t.Error("the first job's details showed for the second")
+	}
+	next, cmd = m.Update(followMsg{second})
+	if m = next.(Model); cmd == nil || !m.detail.feed.busy {
+		t.Fatal("the follow did not fetch the job")
+	}
+	next, _ = m.Update(m.fetchJob(second)())
+	m = next.(Model)
+	if m.detail.rec.Get("JobId") != second || !strings.Contains(screen(m), "Job "+second) {
+		t.Errorf("panel:\n%s", screen(m))
+	}
+	// a follow for a job no longer shown does nothing
+	if _, cmd := m.Update(followMsg{first}); cmd != nil {
+		t.Error("a stale follow fetched")
+	}
+	// steady: the screen keeps its height, and the panel its share
+	if got := strings.Count(screen(m), "\n"); got != h || m.panelH() != max(panelMin, m.paneH()/3) {
+		t.Errorf("%d lines, then %d; panel %d", h, got, m.panelH())
+	}
+	// the queue's keys still work: a filter, then the panel closes
+	m = send(m, "/", "x", "enter")
+	if m.query != "x" || !m.detail.open {
+		t.Errorf("filter %q, open %v", m.query, m.detail.open)
+	}
+	m = send(m, "d")
+	if m.detail.open {
+		t.Error("d should close the panel")
+	}
+}
+
+func TestDetailOnASmallTerminalTakesThePane(t *testing.T) {
+	m := loaded(t)
+	m.height = 20 // too short for a panel
+	m = send(m, "enter")
+	if !m.full() || m.split() {
+		t.Error("a short terminal should show the details in the whole pane")
+	}
+	m.height = 40
+	if !m.split() {
+		t.Error("taller: a panel again")
+	}
+}
+
+func TestWheelOverThePanelScrollsIt(t *testing.T) {
+	m := loaded(t)
+	m.height, m.mouse = 40, true
+	m = send(m, "enter")
+	next, _ := m.Update(m.fetchJob(m.detail.id)())
+	m = next.(Model)
+	sel := m.cursor()
+	below := 1 + m.mainH() + 2
+	next, _ = m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, Y: below})
+	m = next.(Model)
+	if m.detail.scroll != 3 || m.cursor() != sel {
+		t.Errorf("over the panel: scroll %d, selection %d (was %d)", m.detail.scroll, m.cursor(), sel)
+	}
+	next, _ = m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, Y: 5})
+	if m = next.(Model); m.cursor() != sel+3 {
+		t.Errorf("over the queue: selection %d", m.cursor())
+	}
+}
