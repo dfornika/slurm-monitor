@@ -105,6 +105,10 @@ uv run --no-project --with-requirements requirements-docs.txt zensical serve
 
 The Docs workflow builds the site on every pull request (a broken link
 fails it) and publishes it to GitHub Pages from `main`.
+Publishing needs Settings > Pages > Source set to "GitHub Actions", and the
+`github-pages` environment (Settings > Environments) to allow `main` under
+its deployment branches. Actions > Docs > Run workflow builds and
+publishes it again.
 
 ## Licence
 
