@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"strings"
 	"time"
 
@@ -68,6 +69,10 @@ type Options struct {
 	From    string // a directory of collect's snapshots to show, instead of running Slurm's commands
 	Files   fs.FS  // where imports read paths from: the file system, as this user
 
+	Nextflow  string // "auto" (or ""): Nextflow extras for jobs whose work dir has .command.run; "on", "off"
+	ViewMaxMB int    // how much of a file's end the viewer reads, in MB (0: 4)
+	JobFiles  fs.FS  // where jobs' files are read (rooted at /); nil: the file system, or a FakeRunner's files
+
 	// How often Queue, Nodes and Priority, and an open job's details, are
 	// polled while shown; zero for the usual.
 	QueueEvery, NodesEvery, PriorityEvery, JobEvery time.Duration
@@ -121,6 +126,12 @@ type Model struct {
 	mouse   bool                  // the mouse is captured, for dragging headers
 
 	every       [nTabs]time.Duration
+	jobFiles    fs.FS  // jobs' files (output, work dirs), rooted at /
+	realFiles   bool   // jobFiles is this machine's file system ($PAGER can open them)
+	nextflow    string // "auto", "on" or "off"
+	viewMax     int64
+	viewer      viewerState
+	note        string                   // a passing word in the status bar (until the next key)
 	from        string                   // showing collect's snapshots in this directory
 	snapTaken   [nTabs]time.Time         // with from: when the shown snapshot was taken
 	snapEntry   [nTabs]collect.FileEntry // each tab's poll interval (0: on demand)
@@ -170,6 +181,21 @@ func New(o Options) Model {
 	}
 	if o.JobEvery > 0 {
 		m.detailEvery = o.JobEvery
+	}
+	m.nextflow, m.viewMax = "auto", int64(defaultViewMax)
+	if o.Nextflow == "on" || o.Nextflow == "off" {
+		m.nextflow = o.Nextflow
+	}
+	if o.ViewMaxMB > 0 {
+		m.viewMax = int64(o.ViewMaxMB) << 20
+	}
+	switch fr, fake := o.Runner.(slurm.FakeRunner); {
+	case o.JobFiles != nil:
+		m.jobFiles = o.JobFiles
+	case fake:
+		m.jobFiles = fr.FS
+	default:
+		m.jobFiles, m.realFiles = os.DirFS("/"), true
 	}
 	m.effDays = defaultEffDays
 	if o.EffDays > 0 {
@@ -451,6 +477,22 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.gotJob(msg)
 	case logMsg:
 		m.gotLog(msg)
+	case workMsg:
+		m.now = time.Now()
+		m.gotWork(msg)
+	case viewMsg:
+		m.now = time.Now()
+		cmd := m.gotView(msg)
+		return m, cmd
+	case viewTickMsg:
+		if v := m.viewer; v.open && v.follow && v.gen == msg.gen && !v.busy {
+			cmd := m.readViewer()
+			return m, cmd
+		}
+	case pagerMsg:
+		if msg.err != nil {
+			m.note = "$PAGER: " + msg.err.Error()
+		}
 	case tea.PasteMsg: // a bracketed paste: into the line being typed, if any
 		switch {
 		case m.importing:
@@ -479,6 +521,10 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	if key == "ctrl+c" {
 		return m, tea.Quit
+	}
+	m.note = ""
+	if m.viewer.open {
+		return m.viewerKey(key, msg.Text)
 	}
 	if m.searching {
 		switch key {
@@ -724,8 +770,14 @@ func (m Model) render() string {
 		return "slurm-monitor needs a terminal of at least 40×8"
 	}
 	inner := w - 4
+	mainH := m.mainH()
+	if m.viewer.open {
+		mainH = m.paneH()
+	}
 	var ttl, body string
 	switch {
+	case m.viewer.open:
+		ttl, body = m.viewerView(inner, m.paneH()-2)
 	case m.help:
 		ttl, body = title.Render("Keys"), helpText
 	case m.picking:
@@ -745,9 +797,9 @@ func (m Model) render() string {
 	}
 	lines := []string{
 		truncANSI(m.tabBar(), w),
-		pane(ttl, body, w, m.mainH()-2),
+		pane(ttl, body, w, mainH-2),
 	}
-	if m.split() {
+	if m.split() && !m.viewer.open {
 		dt, db := m.detailView(inner, m.panelH()-2)
 		lines = append(lines, pane(dt, db, w, m.panelH()-2))
 	}
@@ -825,6 +877,9 @@ func (m Model) statusBar() string {
 			parts = append([]string{m.effNote}, parts...)
 		}
 	}
+	if m.note != "" {
+		parts = append([]string{m.note}, parts...)
+	}
 	out := dim.Render(strings.Join(parts, " · "))
 	if f.err != "" {
 		msg := f.err
@@ -858,6 +913,8 @@ func short(d time.Duration) string {
 
 func (m Model) keysLine() string {
 	switch {
+	case m.viewer.open:
+		return m.viewerKeys()
 	case m.searching:
 		return bold.Render("filter: "+m.query+"▏") + "  " + dim.Render("enter keep · esc clear")
 	case m.importing && len(m.importHint) > 0:
@@ -871,14 +928,14 @@ func (m Model) keysLine() string {
 		return dim.Render("any key: back · q quit")
 	case m.colMode && !m.full():
 		return dim.Render("[ ] column · < > narrower, wider · = fit to contents · esc done")
-	case m.split() && m.detail.log != "":
-		return dim.Render("↑/↓ move · J/K scroll · l stdout · e stderr · esc back to the job · z maximise · r refresh · q quit")
+	case m.split() && m.detail.sub == subFiles:
+		return dim.Render("↑/↓ jobs · J/K files · enter open · backspace up · o $PAGER · ←/→ i c w l e sub-tabs · z maximise · d close · q quit")
 	case m.split():
-		return dim.Render("↑/↓ move · J/K scroll · l stdout · e stderr · z maximise · enter close · / filter · s sort · q quit")
-	case m.full() && m.detail.log != "":
-		return dim.Render("↑/↓ scroll · l stdout · e stderr · esc back to the job · z panel · r refresh · q quit")
+		return dim.Render("↑/↓ jobs · J/K scroll · ←/→ i c w l e sub-tabs · v view · o $PAGER · z maximise · d close · / filter · q quit")
+	case m.full() && m.detail.sub == subFiles:
+		return dim.Render("↑/↓ files · enter open · backspace up · o $PAGER · ←/→ i c w l e sub-tabs · z panel · esc back · q quit")
 	case m.full():
-		return dim.Render("↑/↓ scroll · l stdout · e stderr · z panel · r refresh · esc back · q quit")
+		return dim.Render("↑/↓ scroll · ←/→ i c w l e sub-tabs · v view · o $PAGER · z panel · r refresh · esc back · q quit")
 	case m.tab == queueTab:
 		return dim.Render("↑/↓ move · enter details · m my jobs · u user · / filter · s sort · r refresh · = fit · tab next · ? help · q quit")
 	case m.tab == effTab && m.runsOpen:
@@ -904,7 +961,11 @@ var helpText = strings.Join([]string{
 	"enter, d       Queue: the selected job's details, in a panel that follows",
 	"               the selection (enter, d or esc again: close it)",
 	"J/K, z         job details: scroll them; the whole pane, or back to a panel",
-	"l, e           job details: the end of its stdout, stderr",
+	"←/→            job details: the sub-tabs Info, Script, Files, Out, Err (or",
+	"               i, c, w, l, e; Script for a Nextflow task, its .command.sh)",
+	"v, o           job details: the file shown (or selected) full screen; $PAGER",
+	"               (in the viewer: / search, n/N, f follow, esc back)",
+	"d              job details: close them",
 	"+, -           History: a longer or shorter time window",
 	"i, h           Efficiency: import a Nextflow run; History's jobs' traces",
 	"I              Efficiency: import every path imported before again (new",

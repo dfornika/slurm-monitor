@@ -250,7 +250,7 @@ func TestJobDetailAndLog(t *testing.T) {
 	m = send(m, "l")
 	next, _ = m.Update(m.fetchLog()())
 	m = next.(Model)
-	if s := screen(m); !strings.Contains(s, "stdout") || !strings.Contains(s, "sample_") {
+	if s := screen(m); !strings.Contains(s, "slurm-48107.out") || !strings.Contains(s, "sample_") || m.detail.sub != subOut {
 		t.Errorf("stdout:\n%s", s)
 	}
 	m = send(m, "e")

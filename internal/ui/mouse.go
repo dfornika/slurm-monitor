@@ -57,6 +57,9 @@ func (m Model) mouseClick(ms tea.Mouse) (tea.Model, tea.Cmd) {
 	if ms.Button != tea.MouseLeft {
 		return m, nil
 	}
+	if m.viewer.open {
+		return m, nil
+	}
 	if ms.Y == 0 && !m.picking && !m.searching {
 		if t := tabAt(ms.X); t >= 0 {
 			m.help = false
@@ -64,6 +67,10 @@ func (m Model) mouseClick(ms tea.Mouse) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		return m, nil
+	}
+	if top := m.detailTop(); top >= 0 && ms.Y >= top {
+		cmd := m.detailClick(ms.X-2, ms.Y-top)
+		return m, cmd
 	}
 	if !m.tableShown() {
 		return m, nil
@@ -123,10 +130,66 @@ func (m *Model) wheel(ms tea.Mouse) {
 	if m.help || m.picking {
 		return
 	}
+	if v := &m.viewer; v.open {
+		v.top = max(0, min(v.top+step, len(v.lines)-m.viewRows()))
+		if step < 0 {
+			v.follow = false
+		}
+		return
+	}
 	// over the panel (below the queue's pane, which starts under the tab bar)
-	if m.full() || m.split() && ms.Y >= 1+m.mainH() {
-		m.detail.scroll = max(0, m.detail.scroll+step*m.scrollDir())
+	if top := m.detailTop(); top >= 0 && ms.Y >= top {
+		if d := &m.detail; d.sub == subFiles {
+			d.fileCur = max(0, min(len(d.work.entries)-1, d.fileCur+step/3))
+		} else {
+			d.scroll = max(0, d.scroll+step*m.scrollDir())
+		}
 		return
 	}
 	m.selectRow(m.cursor() + step)
+}
+
+// detailTop is the screen line of the job details' first line (their
+// sub-tab bar), or -1 when they are not shown.
+func (m Model) detailTop() int {
+	switch {
+	case m.viewer.open || m.help || m.picking:
+		return -1
+	case m.full():
+		return 2 // the tab bar, the pane's top border
+	case m.split():
+		return 2 + m.mainH()
+	}
+	return -1
+}
+
+// detailClick: on a sub-tab, open it; on an entry in Files, select it, and
+// open it if it was selected already. x and y are within the details.
+func (m *Model) detailClick(x, y int) tea.Cmd {
+	d := &m.detail
+	if y == 0 {
+		if s := m.subAt(x); s >= 0 {
+			m.setSub(s)
+			return m.pollDetail()
+		}
+		return nil
+	}
+	if d.sub != subFiles || y < 2 {
+		return nil
+	}
+	n, rows := len(d.work.entries), m.detailRows()-2
+	top := 0
+	if n > rows {
+		top, _ = window(0, d.fileCur, n, rows)
+	}
+	i := top + y - 2
+	if i < 0 || i >= n {
+		return nil
+	}
+	if i != d.fileCur {
+		d.fileCur = i
+		return nil
+	}
+	cmd, _ := m.openFile(false)
+	return cmd
 }

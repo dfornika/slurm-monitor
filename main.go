@@ -91,7 +91,8 @@ func main() {
 
 	o := ui.Options{Me: currentUser(), Mouse: conf.Mouse, Theme: conf.Theme, Cache: cmp.Or(*db, conf.DB, cache.DefaultPath()),
 		QueueEvery: conf.Poll.Queue, NodesEvery: conf.Poll.Nodes, PriorityEvery: conf.Poll.Priority, JobEvery: conf.Poll.Job,
-		LoadMeter: conf.Nodes.LoadMeter, LoadLevels: [3]float64(conf.Nodes.LoadLevels), EffDays: conf.Efficiency.Days}
+		LoadMeter: conf.Nodes.LoadMeter, LoadLevels: [3]float64(conf.Nodes.LoadLevels), EffDays: conf.Efficiency.Days,
+		Nextflow: conf.Nextflow, ViewMaxMB: conf.Viewer.MaxMB}
 	if o.EffDays == 0 {
 		o.EffDays = -1 // all time
 	}

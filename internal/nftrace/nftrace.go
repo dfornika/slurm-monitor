@@ -62,6 +62,9 @@ func Process(name string) string {
 	return strings.NewReplacer(":", "_", " ", "_").Replace(s)
 }
 
+// Unknown is a Task with every number unknown (-1).
+func Unknown() Task { return unknown() }
+
 func unknown() Task {
 	return Task{Realtime: -1, CPUPct: -1, PeakRSS: -1, PeakVMem: -1, ReqCPUs: -1, ReqMem: -1}
 }

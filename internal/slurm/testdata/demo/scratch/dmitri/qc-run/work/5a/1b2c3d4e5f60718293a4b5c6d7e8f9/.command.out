@@ -1,0 +1,10 @@
+Command line: spades.py --threads 8 --memory 7 --careful -1 S07_R1.fastq.gz -2 S07_R2.fastq.gz -o spades
+System information:
+  SPAdes version: 3.15.5
+  Python version: 3.10.8
+== Read error correction ==
+  Reads corrected: 1204331 of 1830440
+== Assembling: K21 ==
+  Graph constructed: 2104433 edges
+== Assembling: K33 ==
+  Graph constructed: 1803911 edges

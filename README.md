@@ -32,7 +32,9 @@ artifact of each run), which can be copied to the cluster as it is.
 | `enter`, `d` | Queue: the selected job's details, in a panel (again, or `esc`: close it) |
 | `J`, `K` | job details: scroll them |
 | `z` | job details: the whole pane, or back to a panel |
-| `l`, `e` | job details: the end of the job's stdout, stderr |
+| `←`, `→` | job details: the sub-tabs Info, Script, Files, Out, Err (or `i`, `c`, `w`, `l`, `e`) |
+| `v`, `o` | job details: the file shown (or selected in Files) full screen; in `$PAGER` |
+| `d` | job details: close them |
 | `+`, `-` | History: a longer or shorter time window |
 | `i` | Efficiency: import a Nextflow run (a path) |
 | `I` | Efficiency: import every path imported before again |
@@ -61,9 +63,43 @@ under the queue, a third of the screen's height, which follows the
 selected job: move through the queue and the panel shows each job you stop
 on. `J`/`K` (or the wheel over the panel) scroll it, and `z` gives the
 details the whole pane, and back. On a terminal too short for both, the
-details take the whole pane. `l` and `e` show the end of its stdout
-and stderr files (the last 256 KB, reread every 3 s) when they can be read
-from where slurm-monitor runs, as you; a file on a node's local disk cannot.
+details take the whole pane.
+
+The details have sub-tabs (`←`/`→`, or a click):
+
+- **Info:** the fields above.
+- **Script** (Nextflow tasks): `.command.sh`, the command the task runs
+  (`.command.run` is Nextflow's wrapper around it).
+- **Files:** what is in the work dir, with sizes; a symbolic link shows
+  where it points, and in a Nextflow task's dir is marked as a staged
+  input. `enter` opens a file in the viewer or lists a dir (`backspace` goes
+  back up).
+- **Out** and **Err:** the end of the job's output (the last 256 KB, read
+  again every 3 s). A Nextflow task's are `.command.out` and
+  `.command.err`, kept apart; Slurm's StdOut and StdErr are both
+  `.command.log` for them. For other jobs, Err says so when StdErr goes to
+  the same file as StdOut.
+
+**Nextflow tasks** are found by their work dir: one that holds a
+`.command.run` (as every Nextflow task's does). Their details also show
+Info's Nextflow lines: the process and tag (`.command.run`'s `### name:`),
+the exit code (`.exitcode`), what the task used (`.command.trace`, both
+written when it ends), what it asked for and its container. Other jobs'
+details are as they were. `nextflow = "off"` in the settings turns this
+off, and `"on"` treats every job's work dir as a task's.
+
+**The viewer** (`v`, or `enter` on a file in Files) shows a file over the
+whole screen: `↑`/`↓`, `pgup`/`pgdn`, `g`/`G` move, `/` searches (case
+aside; `n`/`N` for the next and previous match), `f` follows the file as
+it grows (reading it again every 2 s, as file system events may not reach
+an NFS client; moving up stops it), `o` hands it to `$PAGER` (`less` if
+unset) until you quit that, `r` reads it again, and `esc` goes back. It
+reads the last 4 MB of a big file (`viewer.max_mb`), and does not show a
+binary one. `o` also works from the sub-tabs.
+
+All of this only reads: nothing in a work dir is written or changed. A
+file is read as you, from where slurm-monitor runs, so one on a node's
+local disk, or one you may not read, cannot be shown.
 
 **History** shows finished jobs from `sacct`: your own by default (`m` for
 everyone's, `u` for one user), over the last 24 hours (`+` widens it to
@@ -179,6 +215,10 @@ theme = "auto"
 # Slurm's commands (as --from does; "-" is collect's usual directory)
 # from = "-"
 
+# Nextflow tasks' details (their script, work dir, exit code and usage):
+# "auto" for jobs whose work dir holds .command.run, "on", "off"
+nextflow = "auto"
+
 # how often each view reruns its command while it is shown (5s at least,
 # to go easy on slurmctld). History runs only when opened and on r.
 [poll]
@@ -193,6 +233,9 @@ history = "10m"   # collect only: sacct for every user's jobs
 # where the snapshots go; unset, ~/.local/share/slurm-monitor/snapshots
 # dir = "/shared/lab/slurm-monitor"
 history_hours = 24   # the history snapshot's window
+
+[viewer]
+max_mb = 4   # how much of a big file's end the viewer reads
 
 [efficiency]
 days = 30   # the time window it starts with; 0 for all time

@@ -1,0 +1,1 @@
+Command line: spades.py --threads 8 --memory 7 --careful
