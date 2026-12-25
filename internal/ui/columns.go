@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -122,12 +123,21 @@ func headings(cols []column, cur int) string {
 }
 
 // colDefs are tab t's columns.
-func colDefs(t tab) []column {
+func (m Model) colDefs(t tab) []column {
 	switch t {
 	case queueTab:
 		return queueColumns
 	case nodesTab:
-		return nodeColumns
+		if !m.loadMeter {
+			return nodeColumns
+		}
+		cols := slices.Clone(nodeColumns)
+		for i := range cols {
+			if cols[i].name == "LOAD" {
+				cols[i].w = loadMeterW + 6
+			}
+		}
+		return cols
 	case historyTab:
 		return histColumns
 	}
@@ -139,7 +149,7 @@ func (m Model) tableWidth() int { return m.width - 4 }
 
 // columns are tab t's columns as laid out now.
 func (m Model) columns(t tab) []column {
-	return layoutColumns(colDefs(t), m.tableWidth(), m.colW[t])
+	return layoutColumns(m.colDefs(t), m.tableWidth(), m.colW[t])
 }
 
 // curCol is the column cursor's index among the shown columns, or -1.
@@ -214,7 +224,7 @@ func (m *Model) resize(t tab, name string, d int) {
 // at most 60 cells), the flexible column taking what is left; columns that
 // still do not fit keep their usual width.
 func (m *Model) autoFit(t tab) {
-	defs := colDefs(t)
+	defs := m.colDefs(t)
 	natural := map[string]int{}
 	for _, c := range defs {
 		natural[c.name] = len(c.name)
@@ -281,7 +291,7 @@ func (m Model) rowValues(t tab) []map[string]string {
 		}
 	case nodesTab:
 		for _, n := range m.shownNodes() {
-			out = append(out, nodeVals(n))
+			out = append(out, m.nodeVals(n))
 		}
 	case historyTab:
 		for _, j := range m.shownHist() {

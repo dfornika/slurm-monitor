@@ -102,10 +102,10 @@ func (m *Model) gotJob(msg jobMsg) {
 	if msg.err != nil {
 		f.fails++
 		f.err = msg.err.Error()
-		f.next = m.now.Add(backoff(detailEvery, f.fails))
+		f.next = m.now.Add(backoff(m.detailEvery, f.fails))
 		return
 	}
-	f.fails, f.err, f.at, f.next = 0, "", m.now, m.now.Add(detailEvery)
+	f.fails, f.err, f.at, f.next = 0, "", m.now, m.now.Add(m.detailEvery)
 	d.rec = msg.rec
 }
 

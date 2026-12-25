@@ -14,11 +14,15 @@ import (
 type palette struct {
 	accent, muted, border, track, selBg, selFg string
 	kind                                       map[string]string
+	load                                       [4]string
 }
 
 // The kinds of state, each with its colour: ok (idle node, finished job),
 // busy (running, mixed), full (allocated node), wait (pending), warn
 // (draining, suspended), bad (down, failed), off (cancelled, powered off).
+// load is the LOAD meter's green, yellow, orange and red: fleur's green and
+// red, with a yellow and an orange of ours that stay apart from them, and
+// from each other, in 256 colours too.
 var darkPalette = palette{
 	accent: "#F5B83D", muted: "#8B93A7", border: "#4C566A", track: "#4C566A",
 	selBg: "#323C55", selFg: "#FFFFFF",
@@ -26,6 +30,7 @@ var darkPalette = palette{
 		"ok": "#8CC265", "busy": "#F5B83D", "full": "#5CC2B8", "wait": "#7AA2D6",
 		"warn": "#C08BE0", "bad": "#F0716B", "off": "#8B93A7",
 	},
+	load: [4]string{"#8CC265", "#E8D25A", "#F08A4B", "#F0716B"},
 }
 
 var lightPalette = palette{
@@ -35,6 +40,7 @@ var lightPalette = palette{
 		"ok": "#3B7F2B", "busy": "#A86200", "full": "#13756F", "wait": "#3A6EA5",
 		"warn": "#8746B0", "bad": "#C8322B", "off": "#667085",
 	},
+	load: [4]string{"#3B7F2B", "#9C7A00", "#C8540A", "#B91C1C"},
 }
 
 // The styles, set by applyTheme (from the event loop only).
@@ -44,6 +50,7 @@ var (
 	dim, title, head, selSty, tabOn, borderSty, trackSty, accentSty lipgloss.Style
 
 	kindSty map[string]lipgloss.Style
+	loadSty [4]lipgloss.Style
 )
 
 func init() { applyTheme(true, true) }
@@ -56,7 +63,7 @@ func applyTheme(dark, rich bool) {
 	if dark {
 		p = darkPalette
 	}
-	fg := func(c string) lipgloss.Style { return lipgloss.NewStyle().Foreground(lipgloss.Color(c)) }
+	fg := fgStyle
 	dim, title, head = fg(p.muted), fg(p.accent).Bold(true), fg(p.muted).Bold(true)
 	accentSty = fg(p.accent)
 	borderSty, trackSty = fg(p.border), fg(p.track)
@@ -70,7 +77,13 @@ func applyTheme(dark, rich bool) {
 	for k, c := range p.kind {
 		kindSty[k] = fg(c)
 	}
+	for i, c := range p.load {
+		loadSty[i] = fg(c)
+	}
 }
+
+// fgStyle is text in colour c.
+func fgStyle(c string) lipgloss.Style { return lipgloss.NewStyle().Foreground(lipgloss.Color(c)) }
 
 // richProfile: the terminal has 256 colours or more.
 func richProfile(p colorprofile.Profile) bool { return p >= colorprofile.ANSI256 }

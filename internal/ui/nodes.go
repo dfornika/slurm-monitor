@@ -3,6 +3,7 @@ package ui
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -142,12 +143,47 @@ func meter(used, total, w int, kind string) string {
 	return colored(kind, strings.Repeat("━", n)) + trackSty.Render(strings.Repeat("─", w-n))
 }
 
-// nodeVals are a node's cells, as plain text (the CPU meter aside).
-func nodeVals(n slurm.Node) map[string]string {
-	load := "-"
-	if n.Load >= 0 {
-		load = fmt.Sprintf("%.1f", n.Load)
+// The LOAD meter: loadMeterW cells, then the load.
+const loadMeterW = 6
+
+// defaultLoadLevels are where the LOAD meter turns from green to yellow,
+// yellow to orange, and orange to red, as load per CPU.
+var defaultLoadLevels = [3]float64{0.7, 0.9, 1.0}
+
+// loadLevel is a load per CPU's colour on the meter: 0 green, 1 yellow,
+// 2 orange, 3 red.
+func loadLevel(perCPU float64, levels [3]float64) int {
+	for i, l := range levels {
+		if perCPU < l {
+			return i
+		}
 	}
+	return 3
+}
+
+// loadCell is a node's LOAD: with the meter on, a bar filled for the load
+// per CPU (full at 1 and above), coloured by m.loadLevels unless plain,
+// then the load itself. A node with no CPU count gets the number alone.
+func (m Model) loadCell(n slurm.Node, plain bool) string {
+	if n.Load < 0 {
+		return "-"
+	}
+	num := fmt.Sprintf("%.1f", n.Load)
+	if !m.loadMeter || n.CPUsTotal <= 0 {
+		return num
+	}
+	per := n.Load / float64(n.CPUsTotal)
+	fill := min(loadMeterW, int(math.Ceil(per*loadMeterW))) // a little load still shows
+	bar, rest := strings.Repeat("━", fill), strings.Repeat("─", loadMeterW-fill)
+	if plain {
+		return bar + rest + " " + num
+	}
+	return loadSty[loadLevel(per, m.loadLevels)].Render(bar) + trackSty.Render(rest) + " " + num
+}
+
+// nodeVals are a node's cells, as plain text (the CPU meter aside).
+func (m Model) nodeVals(n slurm.Node) map[string]string {
+	load := m.loadCell(n, true)
 	memory := mem(n.MemoryMB)
 	if n.AllocMemMB > 0 {
 		memory = mem(n.AllocMemMB) + "/" + memory
@@ -172,8 +208,8 @@ var nodeColumns = []column{
 	{name: "NODE", w: 12, rank: 100},
 	{name: "STATE", w: 11, rank: 95},
 	{name: "CPUS", w: 9, right: true, rank: 90},
-	{name: "", w: 10, rank: 50}, // the CPU meter
-	{name: "LOAD", w: 6, right: true, rank: 80},
+	{name: "", w: 10, rank: 50},                 // the CPU meter
+	{name: "LOAD", w: 6, right: true, rank: 80}, // loadMeterW+6 with the meter
 	{name: "MEMORY", w: 11, right: true, rank: 70},
 	{name: "PARTITIONS", w: 14, rank: 60},
 	{name: "GRES", w: 12, rank: 40},
@@ -195,7 +231,7 @@ func (m Model) nodesView(width, rows int) (string, string) {
 	for i := start; i < end; i++ {
 		n := nodes[i]
 		kind := nodeKind(n.BaseState())
-		vals := nodeVals(n)
+		vals := m.nodeVals(n)
 		if i == sel {
 			vals[""] = meterPlain(n.CPUsAlloc, n.CPUsTotal, 10)
 			lines = append(lines, selSty.Render(padR(cells(cols, vals), width)))
@@ -203,6 +239,7 @@ func (m Model) nodesView(width, rows int) (string, string) {
 		}
 		vals["STATE"] = colored(kind, n.State)
 		vals[""] = meter(n.CPUsAlloc, n.CPUsTotal, 10, "busy")
+		vals["LOAD"] = m.loadCell(n, false)
 		vals["REASON"] = dim.Render(n.Reason)
 		lines = append(lines, cells(cols, vals))
 	}

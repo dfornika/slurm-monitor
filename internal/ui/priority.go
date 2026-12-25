@@ -55,6 +55,7 @@ var prioColumns = []column{
 	{name: "JOBID", w: 13, rank: 100},
 	{name: "USER", w: 9, rank: 90},
 	{name: "PARTITION", w: 9, rank: 70},
+	{name: "NAME", w: 10, flex: true, mid: true},
 	{name: "PRIORITY", w: 9, right: true, rank: 95},
 	{name: "AGE", w: 7, right: true, rank: 85},
 	{name: "FAIRSHARE", w: 9, right: true, rank: 60},
@@ -63,7 +64,6 @@ var prioColumns = []column{
 	{name: "QOS", w: 7, right: true, rank: 75},
 	{name: "ASSOC", w: 6, right: true, rank: 40},
 	{name: "TRES", w: 10, rank: 30},
-	{name: "NAME", w: 10, flex: true, mid: true},
 	{name: "REASON", w: 16, rank: 80},
 }
 

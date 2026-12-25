@@ -63,19 +63,60 @@ when the tab is opened and on `r`, not on a timer. Without job accounting
 
 **Priority** shows pending jobs from `sprio`, highest priority first, with
 the weighted factors (age, fair-share, job size, partition, QOS, TRES) that
-add up to it, and the job's name and reason from the queue. It refreshes
-every 5 minutes while shown. sprio needs the multifactor priority plugin;
+add up to it, and the job's name and reason from the queue. Its columns
+start as Queue's do: job id, user, partition, name. It refreshes every 5
+minutes while shown. sprio needs the multifactor priority plugin;
 without it the tab shows sprio's error.
 
 **Nodes** shows each node once, with all its partitions: state (with
 Slurm's flags, such as `*` for not responding), CPUs allocated, load, memory
-allocated, GRES, and the reason a node is down or drained.
+allocated, GRES, and the reason a node is down or drained. LOAD is a meter
+of the load per CPU, beside the load itself: green below 0.7 per CPU, yellow
+below 0.9, orange below 1.0, and red at 1.0 and above, when the node is
+running more than it has CPUs for. The levels can be set, and the meter
+turned off (see Settings).
+
+## Settings
+
+Settings are optional. slurm-monitor reads them from
+`~/.config/slurm-monitor/config.toml` (`$XDG_CONFIG_HOME/slurm-monitor/`
+when that is set) if the file exists, or from `--config FILE`. A flag given
+on the command line wins over the file. Every setting, with its default:
+
+```toml
+# capture the mouse (clicking tabs and rows, dragging headings, the wheel);
+# --no-mouse turns it off, and M switches it while running
+mouse = true
+
+# colours for the terminal's background: "auto" (ask the terminal),
+# "dark" or "light"; --theme does the same
+theme = "auto"
+
+# how often each view reruns its command while it is shown (5s at least,
+# to go easy on slurmctld). History runs only when opened and on r.
+[poll]
+queue = "15s"     # squeue
+nodes = "30s"     # sinfo
+priority = "5m"   # sprio
+job = "15s"       # an open job's details (scontrol show job)
+
+[nodes]
+# LOAD as a meter of load per CPU, beside the number
+load_meter = true
+# where the meter turns yellow, orange and red, as load per CPU
+load_levels = [0.7, 0.9, 1.0]
+```
+
+Durations are written like `"30s"`, `"2m"` or `"1m30s"`. A setting that
+is not one of these, or a value out of range, stops slurm-monitor with an
+error naming it, so a typo does not go unnoticed.
 
 ## How it behaves
 
 - **Only the tab on screen is polled**: `squeue` every 15 s while Queue is
   shown, `sinfo` every 30 s while Nodes is, `sprio` every 5 minutes while
-  Priority is; a job's details every 15 s while open. After a failed command the wait
+  Priority is; a job's details every 15 s while open (all can be changed:
+  see Settings). After a failed command the wait
   doubles each time, up to 5 minutes; the error and the next try are shown
   in the status bar, which also gives Slurm's version and the last refresh.
 - **Steady layout.** Column widths come from the terminal's width, not from
@@ -142,8 +183,9 @@ replayed fixtures), History shows the same jobs whatever the window.
 ## Layout
 
 ```
-main.go                flags: --demo, --fixtures DIR, --version
+main.go                flags: --demo, --fixtures DIR, --config FILE, --theme, --no-mouse, --version
 term.go                Bubble Tea options for tmux/screen (from fleur)
+internal/config        the settings file
 internal/slurm         the commands, a Runner (exec, or fixtures), the parsers
 internal/ui            the Bubble Tea model: tabs, polling, Queue and Nodes views
 cmd/snapshot           render frames to HTML or text (docs, screenshots)

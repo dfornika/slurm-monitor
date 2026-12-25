@@ -23,6 +23,7 @@ type SnapshotOptions struct {
 	Log           string // with Detail: "stdout" or "stderr"
 	Help, Picker  bool   // show the help or the user picker
 	Light         bool   // the theme for a light background
+	NoLoadMeter   bool   // Nodes: LOAD as a number only
 	Error         string // show this as the tab's command error
 }
 
@@ -30,7 +31,7 @@ type SnapshotOptions struct {
 // (ANSI text), reading everything through r first.
 func Snapshot(r slurm.Runner, o SnapshotOptions) string {
 	applyTheme(!o.Light, true)
-	m := New(Options{Runner: r, Me: o.Me, Mode: o.Mode})
+	m := New(Options{Runner: r, Me: o.Me, Mode: o.Mode, LoadMeter: !o.NoLoadMeter})
 	m.width, m.height, m.now, m.sized = o.Width, o.Height, o.Now, true
 	for t, name := range tabNames {
 		if o.Tab == name || o.Tab == lower(name) {
@@ -74,8 +75,8 @@ func Snapshot(r slurm.Runner, o SnapshotOptions) string {
 	if o.Error != "" {
 		f := &m.feeds[m.tab]
 		f.err, f.fails = o.Error, 2
-		if pollEvery[m.tab] > 0 {
-			f.next = o.Now.Add(backoff(pollEvery[m.tab], 2))
+		if m.every[m.tab] > 0 {
+			f.next = o.Now.Add(backoff(m.every[m.tab], 2))
 		}
 	}
 	m.query, m.help = o.Query, o.Help

@@ -5,9 +5,13 @@
 //	slurm-monitor                  watch this cluster
 //	slurm-monitor --demo           made-up data, to try it without Slurm
 //	slurm-monitor --fixtures DIR   replay output saved by scripts/capture-fixtures.sh
+//
+// Settings are read from ~/.config/slurm-monitor/config.toml when it exists
+// (see the README); flags win over it.
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"os"
@@ -16,6 +20,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/dfornika/slurm-monitor/internal/config"
 	"github.com/dfornika/slurm-monitor/internal/slurm"
 	"github.com/dfornika/slurm-monitor/internal/ui"
 )
@@ -27,9 +32,11 @@ func main() {
 	demo := flag.Bool("demo", false, "show made-up data instead of running Slurm's commands")
 	fixtures := flag.String("fixtures", "", "replay the command output saved in `DIR` by scripts/capture-fixtures.sh")
 	noMouse := flag.Bool("no-mouse", false, "leave the mouse to the terminal (M switches it in the monitor too)")
+	confPath := flag.String("config", "", "read settings from `FILE` (default "+config.DefaultPath()+", if it exists)")
+	theme := flag.String("theme", "", "colours for a `THEME`: auto (follow the terminal), dark or light")
 	showVersion := flag.Bool("version", false, "show the version and exit")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: slurm-monitor [--demo | --fixtures DIR]\n\n"+
+		fmt.Fprintf(os.Stderr, "usage: slurm-monitor [--demo | --fixtures DIR] [--config FILE]\n\n"+
 			"Watch a Slurm cluster's queue and nodes. Only reads (squeue, sinfo).\n\n")
 		flag.PrintDefaults()
 	}
@@ -42,7 +49,27 @@ func main() {
 		return
 	}
 
-	o := ui.Options{Me: currentUser(), Mouse: !*noMouse}
+	set := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	conf, err := config.Load(cmp.Or(*confPath, config.DefaultPath()), *confPath != "")
+	if err != nil {
+		fail(err)
+	}
+	if set["no-mouse"] {
+		conf.Mouse = !*noMouse
+	}
+	if set["theme"] {
+		switch *theme {
+		case "auto", "dark", "light":
+			conf.Theme = *theme
+		default:
+			fail(fmt.Errorf("--theme %q: use auto, dark or light", *theme))
+		}
+	}
+
+	o := ui.Options{Me: currentUser(), Mouse: conf.Mouse, Theme: conf.Theme,
+		QueueEvery: conf.Poll.Queue, NodesEvery: conf.Poll.Nodes, PriorityEvery: conf.Poll.Priority, JobEvery: conf.Poll.Job,
+		LoadMeter: conf.Nodes.LoadMeter, LoadLevels: [3]float64(conf.Nodes.LoadLevels)}
 	switch {
 	case *demo && *fixtures != "":
 		fail(fmt.Errorf("use --demo or --fixtures, not both"))
