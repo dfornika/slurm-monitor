@@ -25,6 +25,7 @@ type HistJob struct {
 	ReqMem    string // 4000Mn (per node) or 2Gc (per CPU), as sacct prints it
 	MaxRSS    int64  // bytes, the largest of any step; -1 when no step says
 	NodeList  string
+	WorkDir   string // where the job ran from (a Nextflow task's work dir)
 	Name      string
 }
 
@@ -77,7 +78,7 @@ func ParseHistory(b []byte) ([]HistJob, error) {
 		j := HistJob{
 			ID: raw, DisplayID: f[1], State: f[2], ExitCode: f[3], User: f[4], Account: f[5],
 			Partition: f[6], Submit: Time(f[7]), Start: Time(f[8]), End: Time(f[9]),
-			Nodes: f[13], ReqMem: f[14], MaxRSS: Size(f[15]), NodeList: none(f[16]), Name: f[17],
+			Nodes: f[13], ReqMem: f[14], MaxRSS: Size(f[15]), NodeList: none(f[16]), WorkDir: f[17], Name: f[18],
 		}
 		j.Elapsed, _ = Duration(f[10])
 		j.TotalCPU, _ = Duration(trimFraction(f[11]))
@@ -95,6 +96,30 @@ func ParseHistory(b []byte) ([]HistJob, error) {
 		return jobs, &ParseError{"sacct", bad}
 	}
 	return jobs, nil
+}
+
+// ReqMemBytes is ReqMem for the whole job, in bytes: per node times the
+// nodes, or per CPU times the CPUs. It is -1 when it cannot be read.
+func (j HistJob) ReqMemBytes() int64 {
+	s := j.ReqMem
+	mult := int64(1)
+	switch {
+	case strings.HasSuffix(s, "n"):
+		s, mult = strings.TrimSuffix(s, "n"), int64(max(1, leadingInt(j.Nodes)))
+	case strings.HasSuffix(s, "c"):
+		s, mult = strings.TrimSuffix(s, "c"), int64(max(1, j.CPUs))
+	}
+	if s == "" || s == "0" {
+		return -1
+	}
+	b := Size(s)
+	if b >= 0 && !strings.ContainsAny(s[len(s)-1:], "KMGTPkmgtp") {
+		b <<= 20 // sacct's bare numbers are megabytes
+	}
+	if b < 0 {
+		return -1
+	}
+	return b * mult
 }
 
 // parsable splits --parsable2 output ("|" between fields, none at the end)

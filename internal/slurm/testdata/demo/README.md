@@ -12,3 +12,7 @@ job names and node names: review them before sharing or committing any.
 `scontrol-jobs.txt`, `sacct.txt`, `sprio.txt` and the files in `logs/`
 (the demo's job output, shown by `l` and `e` in a job's details) are made up
 the same way.
+
+`nextflow/qc-run/` is a made-up Nextflow run (its trace report, and each
+task's `.command.trace`, `.command.run` and `.exitcode`), in the formats
+Nextflow writes, for the demo's Efficiency tab.

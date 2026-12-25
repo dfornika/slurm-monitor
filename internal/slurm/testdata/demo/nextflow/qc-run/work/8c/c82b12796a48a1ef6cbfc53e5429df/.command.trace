@@ -1,0 +1,17 @@
+nextflow.trace/v2
+realtime=217720
+%cpu=5871
+cpu_model=Synthetic CPU
+rchar=0
+wchar=0
+syscr=0
+syscw=0
+read_bytes=0
+write_bytes=0
+%mem=10
+vmem=98458248
+rss=27349513
+peak_vmem=98458248
+peak_rss=54699027
+vol_ctxt=0
+inv_ctxt=0

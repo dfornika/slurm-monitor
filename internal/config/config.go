@@ -23,6 +23,7 @@ const MinPoll = 5 * time.Second
 type Config struct {
 	Mouse bool   `toml:"mouse"`
 	Theme string `toml:"theme"` // auto, dark or light
+	DB    string `toml:"db"`    // the cache file, or "" for the usual place
 	Poll  Poll   `toml:"poll"`
 	Nodes Nodes  `toml:"nodes"`
 }
@@ -99,6 +100,11 @@ func Parse(name, text string) (Config, error) {
 			keys[i] = k.String()
 		}
 		return Default(), fmt.Errorf("%s: unknown setting %s", name, strings.Join(keys, ", "))
+	}
+	if rest, ok := strings.CutPrefix(c.DB, "~/"); ok {
+		if home, err := os.UserHomeDir(); err == nil {
+			c.DB = filepath.Join(home, rest)
+		}
 	}
 	if err := c.check(); err != nil {
 		return Default(), fmt.Errorf("%s: %w", name, err)

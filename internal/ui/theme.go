@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"strings"
+
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
 )
@@ -80,6 +82,18 @@ func applyTheme(dark, rich bool) {
 	for i, c := range p.load {
 		loadSty[i] = fg(c)
 	}
+}
+
+// onSelection renders s, which may hold coloured parts, as the selected
+// row: the selection's style is set again after each part ends, so the
+// parts keep their colours on the selection's background.
+func onSelection(s string) string {
+	on, _, _ := strings.Cut(selSty.Render("x"), "x")
+	if on == "" {
+		return s
+	}
+	s = strings.ReplaceAll(s, "\x1b[0m", "\x1b[m")
+	return on + strings.ReplaceAll(s, "\x1b[m", "\x1b[m"+on) + "\x1b[m"
 }
 
 // fgStyle is text in colour c.

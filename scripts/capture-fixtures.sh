@@ -62,7 +62,7 @@ note $? sinfo-nodes.txt sinfo -N -O ...
 $t scontrol -o show job > "$out/scontrol-jobs.txt" 2>> "$out/stderr.txt"
 note $? scontrol-jobs.txt scontrol -o show job
 
-$t sacct --noheader --parsable2 --starttime now-24hours --allusers --format 'JobIDRaw,JobID,State,ExitCode,User,Account,Partition,Submit,Start,End,Elapsed,TotalCPU,NCPUS,NNodes,ReqMem,MaxRSS,NodeList,JobName' > "$out/sacct.txt" 2>> "$out/stderr.txt"
+$t sacct --noheader --parsable2 --starttime now-24hours --allusers --format 'JobIDRaw,JobID,State,ExitCode,User,Account,Partition,Submit,Start,End,Elapsed,TotalCPU,NCPUS,NNodes,ReqMem,MaxRSS,NodeList,WorkDir,JobName' > "$out/sacct.txt" 2>> "$out/stderr.txt"
 note $? sacct.txt sacct --allusers ...
 
 $t sprio --noheader -o '%i|%r|%u|%Y|%A|%B|%F|%J|%P|%Q|%T' > "$out/sprio.txt" 2>> "$out/stderr.txt"

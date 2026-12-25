@@ -12,6 +12,7 @@ func TestParse(t *testing.T) {
 	c, err := Parse("x", `
 mouse = false
 theme = "light"
+db = "/tmp/me.db"
 
 [poll]
 queue = "20s"
@@ -24,7 +25,7 @@ load_levels = [0.5, 0.8, 1.2]
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Mouse || c.Theme != "light" || c.Poll.Queue != 20*time.Second || c.Poll.Priority != 10*time.Minute ||
+	if c.Mouse || c.Theme != "light" || c.DB != "/tmp/me.db" || c.Poll.Queue != 20*time.Second || c.Poll.Priority != 10*time.Minute ||
 		c.Poll.Nodes != 30*time.Second || c.Poll.Job != 15*time.Second || c.Nodes.LoadMeter ||
 		c.Nodes.LoadLevels[2] != 1.2 {
 		t.Errorf("got %+v", c)
@@ -64,5 +65,13 @@ func TestLoad(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	if DefaultPath() != filepath.Join(dir, "slurm-monitor", "config.toml") {
 		t.Error(DefaultPath())
+	}
+}
+
+func TestDBUnderHome(t *testing.T) {
+	t.Setenv("HOME", "/home/me")
+	c, err := Parse("x", `db = "~/scratch/cache.db"`)
+	if err != nil || c.DB != "/home/me/scratch/cache.db" {
+		t.Errorf("%q, %v", c.DB, err)
 	}
 }

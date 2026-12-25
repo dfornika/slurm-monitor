@@ -31,6 +31,8 @@ func (m Model) memoKey(t tab) string {
 		return fmt.Sprintf("%p/%d|%s|%d", m.nodes, len(m.nodes), m.query, m.sorts[t])
 	case historyTab:
 		return fmt.Sprintf("%p/%d|%s|%s|%d", m.hist, len(m.hist), m.histWho, m.query, m.sorts[t])
+	case effTab:
+		return fmt.Sprintf("%p/%d|%s|%s|%d", m.eff, len(m.eff), m.effProc, m.query, m.sorts[t])
 	}
 	return fmt.Sprintf("%p/%d|%p/%d|%s|%d", m.prios, len(m.prios), m.jobs, len(m.jobs), m.query, m.sorts[t])
 }
@@ -70,6 +72,20 @@ func (m Model) build(t tab) rowMemo {
 		r.rows = hs
 		for _, h := range hs {
 			r.keys = append(r.keys, h.ID)
+		}
+	case effTab:
+		if m.effProc == "" {
+			ps := m.computeEff()
+			r.rows = ps
+			for _, p := range ps {
+				r.keys = append(r.keys, p.process)
+			}
+		} else {
+			ts := m.computeEffTasks()
+			r.rows = ts
+			for _, t := range ts {
+				r.keys = append(r.keys, t.Key)
+			}
 		}
 	default:
 		ps := m.computePrios()

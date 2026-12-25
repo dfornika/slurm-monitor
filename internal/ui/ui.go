@@ -6,12 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/dfornika/slurm-monitor/internal/cache"
 	"github.com/dfornika/slurm-monitor/internal/slurm"
 )
 
@@ -22,18 +24,19 @@ const (
 	nodesTab
 	historyTab
 	priorityTab
+	effTab
 	nTabs
 )
 
-var tabNames = [nTabs]string{"Queue", "Nodes", "History", "Priority"}
+var tabNames = [nTabs]string{"Queue", "Nodes", "History", "Priority", "Efficiency"}
 
 // tabCmds name each tab's command in the status bar.
-var tabCmds = [nTabs]string{"squeue", "sinfo", "sacct", "sprio"}
+var tabCmds = [nTabs]string{"squeue", "sinfo", "sacct", "sprio", "cache"}
 
 // How often each tab's command runs while the tab is shown (0: only when
 // the tab is opened or r is pressed), and the longest wait after errors.
 var (
-	pollEvery  = [nTabs]time.Duration{15 * time.Second, 30 * time.Second, 0, 5 * time.Minute} // the defaults
+	pollEvery  = [nTabs]time.Duration{15 * time.Second, 30 * time.Second, 0, 5 * time.Minute, 0} // the defaults
 	maxBackoff = 5 * time.Minute
 )
 
@@ -59,6 +62,8 @@ type Options struct {
 	Me     string // the user whose jobs "my jobs" shows
 	Mode   string // shown in the status bar ("demo", "fixtures"), or ""
 	Mouse  bool   // capture the mouse (dragging column headers, the wheel)
+	Cache  string // the cache file (Efficiency)
+	Files  fs.FS  // where imports read paths from: the file system, as this user
 
 	// How often Queue, Nodes and Priority, and an open job's details, are
 	// polled while shown; zero for the usual.
@@ -68,6 +73,13 @@ type Options struct {
 	LoadMeter  bool       // Nodes: LOAD as a meter of load per CPU
 	LoadLevels [3]float64 // where the meter turns yellow, orange, red; zero for 0.7, 0.9, 1.0
 }
+
+// What the cluster records of jobs' usage (JobAcctGatherType).
+const (
+	usageUnknown = iota
+	usageRecorded
+	usageNone
+)
 
 // Model is the monitor's state. Create it with New.
 type Model struct {
@@ -113,6 +125,17 @@ type Model struct {
 
 	memos *[nTabs]rowMemo // each tab's filtered, sorted rows (shared by copies)
 
+	usage      int    // usageUnknown, usageRecorded, usageNone
+	acctType   string // JobAcctGatherType, as scontrol shows it
+	cachePath  string
+	files      fs.FS
+	eff        []cache.Task
+	effProc    string // Efficiency: the process whose tasks are shown, or ""
+	importing  bool   // typing a path to import
+	importText string
+	effNote    string // what the last import did
+	effBusy    bool   // an import is running
+
 	sized         bool // the terminal's size is known
 	width, height int
 	now           time.Time
@@ -123,7 +146,8 @@ type Model struct {
 func New(o Options) Model {
 	m := Model{runner: o.Runner, me: o.Me, mode: o.Mode, now: time.Now(), width: 100, height: 30,
 		histWho: o.Me, histHours: histWindows[0], mouse: o.Mouse, memos: new([nTabs]rowMemo),
-		every: pollEvery, detailEvery: detailEvery, loadMeter: o.LoadMeter, loadLevels: defaultLoadLevels}
+		every: pollEvery, detailEvery: detailEvery, loadMeter: o.LoadMeter, loadLevels: defaultLoadLevels,
+		cachePath: o.Cache, files: o.Files}
 	for t, d := range map[tab]time.Duration{queueTab: o.QueueEvery, nodesTab: o.NodesEvery, priorityTab: o.PriorityEvery} {
 		if d > 0 {
 			m.every[t] = d
@@ -145,6 +169,7 @@ func New(o Options) Model {
 type (
 	tickMsg    time.Time
 	versionMsg string
+	configMsg  slurm.Config
 	queueMsg   struct {
 		jobs []slurm.Job
 		err  error
@@ -176,6 +201,17 @@ func (m Model) fetchVersion() tea.Cmd {
 			return versionMsg("")
 		}
 		return versionMsg(slurm.ParseVersion(b))
+	}
+}
+
+func (m Model) fetchConfig() tea.Cmd {
+	r := m.runner
+	return func() tea.Msg {
+		b, err := r.Run(context.Background(), slurm.ConfigCmd)
+		if err != nil {
+			return configMsg(nil)
+		}
+		return configMsg(slurm.ParseConfig(b))
 	}
 }
 
@@ -211,6 +247,8 @@ func (m Model) fetch(t tab) tea.Cmd {
 			jobs, err := slurm.ParseHistory(b)
 			return histMsg{jobs, err, gen}
 		}
+	case effTab:
+		return m.loadEff()
 	case priorityTab:
 		return func() tea.Msg {
 			b, err := r.Run(ctx, slurm.PriorityCmd)
@@ -286,7 +324,7 @@ func backoff(every time.Duration, fails int) time.Duration {
 // Init asks for the Slurm version, the first tab's data, the clock and the
 // terminal's background.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.fetchVersion(), tick(), tea.RequestBackgroundColor, func() tea.Msg { return tickMsg(time.Now()) })
+	return tea.Batch(m.fetchVersion(), m.fetchConfig(), tick(), tea.RequestBackgroundColor, func() tea.Msg { return tickMsg(time.Now()) })
 }
 
 // Update handles keys, the clock and command results.
@@ -316,6 +354,30 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(tick(), cmd)
 	case versionMsg:
 		m.version = string(msg)
+	case configMsg:
+		if rec, ok := slurm.Config(msg).UsageRecorded(); ok {
+			m.usage, m.acctType = usageNone, msg["JobAcctGatherType"]
+			if rec {
+				m.usage = usageRecorded
+			}
+		}
+	case effMsg:
+		m.now = time.Now()
+		if m.done(effTab, msg.err) {
+			m.eff = msg.tasks
+		}
+	case importMsg:
+		m.effBusy = false
+		if msg.err != nil {
+			m.effNote = "import failed: " + msg.err.Error()
+			return m, nil
+		}
+		m.effNote = msg.note
+		m.refetch(effTab)
+		if m.tab == effTab {
+			cmd := m.poll()
+			return m, cmd
+		}
 	case queueMsg:
 		m.now = time.Now()
 		if m.done(queueTab, msg.err) {
@@ -335,6 +397,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.done(historyTab, msg.err) {
 			m.hist = msg.jobs
+			return m, m.saveAcct(msg.jobs)
 		} else {
 			m.hist = nil // not the user's or window's any more
 		}
@@ -400,6 +463,11 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return nm, cmd
 		}
 	}
+	if m.tab == effTab {
+		if nm, cmd, ok := m.effKey(key, msg.Text); ok {
+			return nm, cmd
+		}
+	}
 	n := m.rowCount()
 	i := m.cursor()
 	switch key {
@@ -407,7 +475,7 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "?":
 		m.help = true
-	case "tab", "shift+tab", "1", "2", "3", "4":
+	case "tab", "shift+tab", "1", "2", "3", "4", "5":
 		t := m.tab
 		switch key {
 		case "tab":
@@ -521,8 +589,8 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // each time it is opened).
 func (m *Model) switchTab(t tab) tea.Cmd {
 	m.tab, m.query = t, ""
-	if t == historyTab {
-		m.refetch(historyTab)
+	if t == historyTab || t == effTab { // refreshed each time it is opened
+		m.refetch(t)
 	}
 	return m.poll()
 }
@@ -617,6 +685,8 @@ func (m Model) render() string {
 		ttl, body = m.nodesView(inner, m.tableRows())
 	case m.tab == historyTab:
 		ttl, body = m.historyView(inner, m.tableRows())
+	case m.tab == effTab:
+		ttl, body = m.effView(inner, m.tableRows())
 	default:
 		ttl, body = m.priorityView(inner, m.tableRows())
 	}
@@ -686,6 +756,14 @@ func (m Model) statusBar() string {
 	case !f.at.IsZero():
 		parts = append(parts, fmt.Sprintf("%s refreshed %s (r again)", cmd, f.at.Format("15:04:05")))
 	}
+	if m.tab == effTab {
+		if m.cachePath != "" {
+			parts = append(parts, "cache "+m.cachePath)
+		}
+		if m.effNote != "" {
+			parts = append([]string{m.effNote}, parts...)
+		}
+	}
 	out := dim.Render(strings.Join(parts, " · "))
 	if f.err != "" {
 		msg := f.err
@@ -721,6 +799,8 @@ func (m Model) keysLine() string {
 	switch {
 	case m.searching:
 		return bold.Render("filter: "+m.query+"▏") + "  " + dim.Render("enter keep · esc clear")
+	case m.importing:
+		return bold.Render("import from: "+m.importText+"▏") + "  " + dim.Render("a trace.txt, a run's launch or work dir, or a task's work dir · enter import · esc cancel")
 	case m.picking:
 		return dim.Render("↑/↓ select · enter show · esc back")
 	case m.help:
@@ -733,6 +813,10 @@ func (m Model) keysLine() string {
 		return dim.Render("↑/↓ scroll · l stdout · e stderr · r refresh · esc back · q quit")
 	case m.tab == queueTab:
 		return dim.Render("↑/↓ move · enter job · m my jobs · u user · / filter · s sort · r refresh · = fit · tab next · ? help · q quit")
+	case m.tab == effTab && m.effProc != "":
+		return dim.Render("↑/↓ move · esc back to processes · / filter · i import · h History's jobs · r reload · q quit")
+	case m.tab == effTab:
+		return dim.Render("↑/↓ move · enter tasks · i import a Nextflow run · h History's jobs · / filter · s sort · r reload · q quit")
 	case m.tab == historyTab:
 		return dim.Render("↑/↓ move · m my jobs · u user · +/- time window · / filter · s sort · r refresh · ? help · q quit")
 	}
@@ -740,7 +824,7 @@ func (m Model) keysLine() string {
 }
 
 var helpText = strings.Join([]string{
-	"tab, 1-4       switch tabs: Queue, Nodes, History, Priority",
+	"tab, 1-5       switch tabs: Queue, Nodes, History, Priority, Efficiency",
 	"↑/↓, j/k       move the selection; pgup/pgdn, g/G a page, the ends",
 	"/              filter the rows by text (enter keeps it, esc clears it)",
 	"s              change the sort order",
@@ -750,6 +834,8 @@ var helpText = strings.Join([]string{
 	"enter          Queue: the selected job's details (esc back)",
 	"l, e           job details: the end of its stdout, stderr",
 	"+, -           History: a longer or shorter time window",
+	"i, h           Efficiency: import a Nextflow run; History's jobs' traces",
+	"enter, esc     Efficiency: a process's tasks, and back",
 	"esc            clear the filter (and on Queue, the user)",
 	"[ ], < >       pick a column, make it narrower or wider",
 	"=              fit the columns to what they hold (again: as they were)",

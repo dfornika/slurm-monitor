@@ -1,0 +1,12 @@
+#!/bin/bash
+#SBATCH -J nf-QC_MINIMAP2_ALIGN_(S05)
+#SBATCH -o internal/slurm/testdata/demo/nextflow/qc-run/work/5a/261c37a07657d61404ab1ecc7c6d81/.command.log
+#SBATCH --no-requeue
+#SBATCH --signal B:USR2@30
+#SBATCH -c 12
+#SBATCH -t 04:00:00
+#SBATCH --mem 73728M
+### ---
+### name: 'QC:MINIMAP2_ALIGN (S05)'
+### ...
+set -e

@@ -1,0 +1,8 @@
+Configuration data as of 2026-12-25T10:30:00
+AccountingStorageType   = accounting_storage/slurmdbd
+ClusterName             = demo
+JobAcctGatherFrequency  = 30
+JobAcctGatherType       = jobacct_gather/linux
+JobAcctGatherParams     = (null)
+PriorityType            = priority/multifactor
+SLURM_VERSION           = 20.11.8
