@@ -1,0 +1,20 @@
+node01|cpu|mixed|48/16/0/64|37.54|257000|110592|23257|(null)|avx2|none|
+node01|debug|mixed|48/16/0/64|37.54|257000|110592|23257|(null)|avx2|none|
+node02|cpu|mixed|48/16/0/64|29.11|257000|184320|76002|(null)|avx2|none|
+node02|debug|mixed|48/16/0/64|29.11|257000|184320|76002|(null)|avx2|none|
+node03|cpu|mixed|24/40/0/64|16.16|257000|41984|183385|(null)|avx2|none|
+node03|debug|mixed|24/40/0/64|16.16|257000|41984|183385|(null)|avx2|none|
+node04|cpu|mixed|24/40/0/64|23.80|257000|195584|82907|(null)|avx2|none|
+node04|debug|mixed|24/40/0/64|23.80|257000|195584|82907|(null)|avx2|none|
+node05|cpu|allocated|64/0/0/64|45.38|257000|97280|20858|(null)|avx2|none|
+node06|cpu|mixed|24/40/0/64|16.40|257000|90112|125870|(null)|avx2|none|
+node07|cpu|allocated|64/0/0/64|45.98|257000|106496|152412|(null)|avx2|none|
+node08|cpu|mixed|40/24/0/64|28.40|257000|101376|66112|(null)|avx2|none|
+node09|cpu|idle|0/64/0/64|0.03|257000|0|251201|(null)|avx2|none|
+node10|cpu|draining|32/32/0/64|30.12|257000|131072|98000|(null)|avx2|kernel update [root@2026-12-25T06:00:00]|
+node11|cpu|drained*|0/0/64/64|N/A|257000|0|N/A|(null)|avx2|disk errors on /scratch [root@2026-12-23T09:14:02]|
+node12|cpu|down*|0/0/64/64|N/A|257000|0|N/A|(null)|avx2|Not responding [slurm@2026-12-24T22:05:11]|
+bm01|bigmem|mixed|48/48/0/96|41.80|2063000|1048576|801234|(null)|avx2,bigmem|none|
+bm02|bigmem|allocated|96/0/0/96|97.33|2063000|1572864|402113|(null)|avx2,bigmem|none|
+gpu01|gpu|mixed|16/32/0/48|15.02|515000|65536|402000|gpu:a100:2|avx2,gpu|none|
+gpu02|gpu|idle~|0/48/0/48|N/A|515000|0|N/A|gpu:a100:2|avx2,gpu|none|

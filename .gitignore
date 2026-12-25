@@ -1,0 +1,4 @@
+/slurm-monitor
+frames.html
+# output of scripts/capture-fixtures.sh: real user, job and node names
+slurm-fixtures-*/
