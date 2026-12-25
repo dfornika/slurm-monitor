@@ -5,9 +5,10 @@
 //	go run ./cmd/snapshot -o frames.html [-fixtures DIR] \
 //	  'Title|TAB|WHO|FILTER|SORT|SELECT|FLAGS|ERROR'
 //
-// TAB is queue, nodes, history or priority; WHO one user's jobs (* all
+// TAB is queue, nodes, history, priority or efficiency; WHO one user's jobs (* all
 // users, on History); SORT and SELECT numbers (the sort order, the selected
-// row); FLAGS a comma-separated list of help, picker, detail, stdout,
+// row); FLAGS a comma-separated list of help, picker, detail, process
+// (Efficiency: the selected process's tasks), stdout,
 // stderr (with detail: the job's output file) and hours=N (History's
 // window). Every part after the title may be left empty. With -text,
 // frames are printed as plain text instead.
@@ -20,6 +21,7 @@ import (
 	"flag"
 	"fmt"
 	"html"
+	iofs "io/fs"
 	"os"
 	"regexp"
 	"strconv"
@@ -155,8 +157,20 @@ func main() {
 	}
 	var r slurm.Runner = slurm.Demo()
 	me, mode := slurm.DemoUser, "demo: made-up data"
+	dir, err := os.MkdirTemp("", "slurm-monitor-snapshot-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	defer os.RemoveAll(dir)
+	db := dir + "/cache.db"
+	var files iofs.FS = slurm.DemoFiles()
+	if _, err := ui.Import(db, files, slurm.DemoRun); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	if *fixtures != "" {
-		r, me, mode = slurm.FakeRunner{FS: os.DirFS(*fixtures)}, "", "replaying "+*fixtures
+		r, me, mode, files = slurm.FakeRunner{FS: os.DirFS(*fixtures)}, "", "replaying "+*fixtures, nil
 	}
 
 	var page strings.Builder
@@ -177,7 +191,7 @@ pre{background:` + defaultBg + `;padding:12px;border-radius:8px;overflow-x:auto;
 		o := ui.SnapshotOptions{
 			Width: *width, Height: *height, Now: time.Date(2026, 12, 25, 10, 30, 0, 0, time.Local),
 			Me: me, Mode: mode, Tab: f[1], Who: f[2], Query: f[3], Sort: sortN, Select: sel,
-			Error: f[7], Light: *light,
+			Error: f[7], Light: *light, Cache: db, Files: files,
 		}
 		for _, flag := range strings.Split(f[6], ",") {
 			switch {
@@ -185,6 +199,8 @@ pre{background:` + defaultBg + `;padding:12px;border-radius:8px;overflow-x:auto;
 				o.Help = true
 			case flag == "picker":
 				o.Picker = true
+			case flag == "process":
+				o.Process = true
 			case flag == "detail":
 				o.Detail = true
 			case flag == "stdout" || flag == "stderr":

@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/dfornika/slurm-monitor/internal/cache"
 )
 
 // column is one column of a table: its heading, width, right alignment,
@@ -122,7 +124,8 @@ func headings(cols []column, cur int) string {
 	return strings.Join(parts, head.Render(" "))
 }
 
-// colDefs are tab t's columns.
+// colDefs are tab t's columns. History leaves out CPU TIME and MAXRSS
+// where the cluster records no usage.
 func (m Model) colDefs(t tab) []column {
 	switch t {
 	case queueTab:
@@ -139,7 +142,21 @@ func (m Model) colDefs(t tab) []column {
 		}
 		return cols
 	case historyTab:
+		if m.usage == usageNone {
+			var out []column
+			for _, c := range histColumns {
+				if c.name != "CPU TIME" && c.name != "MAXRSS" {
+					out = append(out, c)
+				}
+			}
+			return out
+		}
 		return histColumns
+	case effTab:
+		if m.effProc != "" {
+			return effTaskColumns
+		}
+		return effColumns
 	}
 	return prioColumns
 }
@@ -296,6 +313,17 @@ func (m Model) rowValues(t tab) []map[string]string {
 	case historyTab:
 		for _, j := range m.shownHist() {
 			out = append(out, histVals(j))
+		}
+	case effTab:
+		switch rows := m.memo(effTab).rows.(type) {
+		case []procStat:
+			for _, p := range rows {
+				out = append(out, effVals(p))
+			}
+		case []cache.Task:
+			for _, t := range rows {
+				out = append(out, effTaskVals(t))
+			}
 		}
 	case priorityTab:
 		byID := m.jobByID()

@@ -142,7 +142,7 @@ func TestCaptureScriptMatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := string(b)
-	for _, c := range []Cmd{VersionCmd, QueueCmd, NodesCmd, JobCmd(""), HistoryCmd("", 24), PriorityCmd} {
+	for _, c := range []Cmd{VersionCmd, QueueCmd, NodesCmd, JobCmd(""), HistoryCmd("", 24), PriorityCmd, ConfigCmd} {
 		var args []string
 		for _, a := range c.Args {
 			if strings.ContainsAny(a, "|,") {
@@ -174,16 +174,19 @@ func TestExecRunner(t *testing.T) {
 }
 
 func TestParseHistory(t *testing.T) {
-	in := "100|100|COMPLETED|0:0|alice|lab|cpu|2026-12-25T08:00:00|2026-12-25T08:01:00|2026-12-25T09:01:00|01:00:00|00:00:00|4|1|8Gn||node01|qc|run\n" +
-		"100.batch|100.batch|COMPLETED|0:0||lab||2026-12-25T08:00:00|2026-12-25T08:01:00|2026-12-25T09:01:00|01:00:00|01:30:00.500|4|1|8Gn|2048K|node01|batch\n" +
-		"100.0|100.0|COMPLETED|0:0||lab||2026-12-25T08:00:00|2026-12-25T08:01:00|2026-12-25T09:01:00|01:00:00|30:00.250|4|1|8Gn|1.5G|node01|bwa\n" +
-		"101|200_3|CANCELLED by 1001|0:15|bob|lab|gpu|2026-12-25T08:00:00|None|2026-12-25T08:10:00|00:00:00|00:00:00|8|1|2Gc||None assigned|x\n" +
-		"102|102|RUNNING|0:0|bob|lab|gpu|2026-12-25T08:00:00|2026-12-25T08:00:00|Unknown|1-02:00:00|00:00:00|8|1|2Gc||gpu01|y\n"
+	in := "100|100|COMPLETED|0:0|alice|lab|cpu|2026-12-25T08:00:00|2026-12-25T08:01:00|2026-12-25T09:01:00|01:00:00|00:00:00|4|1|8Gn||node01|/w/ab/cd|qc|run\n" +
+		"100.batch|100.batch|COMPLETED|0:0||lab||2026-12-25T08:00:00|2026-12-25T08:01:00|2026-12-25T09:01:00|01:00:00|01:30:00.500|4|1|8Gn|2048K|node01||batch\n" +
+		"100.0|100.0|COMPLETED|0:0||lab||2026-12-25T08:00:00|2026-12-25T08:01:00|2026-12-25T09:01:00|01:00:00|30:00.250|4|1|8Gn|1.5G|node01||bwa\n" +
+		"101|200_3|CANCELLED by 1001|0:15|bob|lab|gpu|2026-12-25T08:00:00|None|2026-12-25T08:10:00|00:00:00|00:00:00|8|1|2Gc||None assigned||x\n" +
+		"102|102|RUNNING|0:0|bob|lab|gpu|2026-12-25T08:00:00|2026-12-25T08:00:00|Unknown|1-02:00:00|00:00:00|8|1|2Gc||gpu01||y\n"
 	jobs, err := ParseHistory([]byte(in))
 	if err != nil || len(jobs) != 3 {
 		t.Fatalf("%d jobs, %v", len(jobs), err)
 	}
 	a, b, c := jobs[0], jobs[1], jobs[2]
+	if a.WorkDir != "/w/ab/cd" || a.ReqMemBytes() != 8<<30 {
+		t.Errorf("job a: workdir %q, reqmem %d", a.WorkDir, a.ReqMemBytes())
+	}
 	if a.Name != "qc|run" || a.MaxRSS != 3<<29 || a.TotalCPU != 2*time.Hour || a.Elapsed != time.Hour || !a.Finished() {
 		t.Errorf("job a: %+v", a)
 	}
@@ -234,5 +237,23 @@ func TestTailFile(t *testing.T) {
 	}
 	if _, err := tailFile(p+"-missing", 8); !os.IsNotExist(err) {
 		t.Errorf("missing: %v", err)
+	}
+}
+
+func TestConfig(t *testing.T) {
+	c := ParseConfig([]byte("Configuration data as of 2026-12-25T11:00:00\nJobAcctGatherFrequency  = 30\nJobAcctGatherType       = jobacct_gather/none\nJobAcctGatherParams     = (null)\n"))
+	if rec, ok := c.UsageRecorded(); rec || !ok {
+		t.Errorf("none: %v %v", rec, ok)
+	}
+	c = ParseConfig([]byte("JobAcctGatherType = jobacct_gather/cgroup\n"))
+	if rec, ok := c.UsageRecorded(); !rec || !ok {
+		t.Errorf("cgroup: %v %v", rec, ok)
+	}
+	if _, ok := ParseConfig(nil).UsageRecorded(); ok {
+		t.Error("nothing known")
+	}
+	h := HistJob{ReqMem: "500Mc", CPUs: 4}
+	if h.ReqMemBytes() != 2000<<20 {
+		t.Errorf("500Mc on 4 CPUs: %d", h.ReqMemBytes())
 	}
 }

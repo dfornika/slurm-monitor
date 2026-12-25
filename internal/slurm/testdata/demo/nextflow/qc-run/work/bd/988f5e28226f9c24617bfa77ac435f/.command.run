@@ -1,0 +1,12 @@
+#!/bin/bash
+#SBATCH -J nf-QC_KRAKEN2_(S05)
+#SBATCH -o internal/slurm/testdata/demo/nextflow/qc-run/work/bd/988f5e28226f9c24617bfa77ac435f/.command.log
+#SBATCH --no-requeue
+#SBATCH --signal B:USR2@30
+#SBATCH -c 8
+#SBATCH -t 04:00:00
+#SBATCH --mem 65536M
+### ---
+### name: 'QC:KRAKEN2 (S05)'
+### ...
+set -e

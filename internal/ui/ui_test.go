@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/dfornika/slurm-monitor/internal/cache"
 	"github.com/dfornika/slurm-monitor/internal/slurm"
 )
 
@@ -484,5 +485,97 @@ func TestHistoryCells(t *testing.T) {
 	}
 	if !noUsage([]slurm.HistJob{j}) || noUsage([]slurm.HistJob{{TotalCPU: time.Second, MaxRSS: -1}}) {
 		t.Error("noUsage")
+	}
+}
+
+// withCache is the demo model with its made-up Nextflow run in a cache.
+func withCache(t *testing.T) Model {
+	t.Helper()
+	db := t.TempDir() + "/cache.db"
+	if _, err := Import(db, slurm.DemoFiles(), slurm.DemoRun); err != nil {
+		t.Fatal(err)
+	}
+	m := New(Options{Runner: slurm.Demo(), Me: slurm.DemoUser, Cache: db, Files: slurm.DemoFiles()})
+	m.width, m.height, m.sized = 150, 30, true
+	next, _ := m.Update(press("5"))
+	m = next.(Model)
+	next, _ = m.Update(m.loadEff()())
+	return next.(Model)
+}
+
+func TestEfficiency(t *testing.T) {
+	m := withCache(t)
+	ps := m.memo(effTab).rows.([]procStat)
+	if len(ps) != 5 {
+		t.Fatalf("%d processes", len(ps))
+	}
+	var minimap procStat
+	for _, p := range ps {
+		if p.process == "QC_MINIMAP2_ALIGN" {
+			minimap = p
+		}
+	}
+	// 12 tasks asking for 12 CPUs and 72G, peaking near 14G
+	if minimap.runs != 12 || minimap.reqCPUs != 12 || minimap.reqMem != 72<<30 ||
+		minimap.suggestMem < minimap.peakMax || minimap.suggestMem >= minimap.reqMem || minimap.suggestCPUs >= 12 {
+		t.Errorf("minimap2: %+v", minimap)
+	}
+	m = send(m, "enter")
+	if m.effProc == "" || m.rowCount() == 0 {
+		t.Fatalf("enter: %q, %d rows", m.effProc, m.rowCount())
+	}
+	m = send(m, "esc")
+	if m.effProc != "" {
+		t.Error("esc should go back to the processes")
+	}
+}
+
+func TestImportPromptTakesQ(t *testing.T) {
+	m := withCache(t)
+	m = send(m, "i", "q", "c")
+	if !m.importing || m.importText != "qc" {
+		t.Fatalf("typing: %v %q", m.importing, m.importText)
+	}
+	next, cmd := m.Update(press("enter"))
+	if cmd == nil || !next.(Model).effBusy {
+		t.Fatal("enter should start the import")
+	}
+	if msg := cmd().(importMsg); msg.err == nil {
+		t.Errorf("importing qc (not there): %+v", msg)
+	}
+	_, cmd = next.(Model).Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	if cmd == nil || cmd() != tea.Quit() {
+		t.Error("ctrl+c should quit")
+	}
+}
+
+func TestStats(t *testing.T) {
+	var ts []cache.Task
+	for i := 0; i < 10; i++ {
+		ts = append(ts, cache.Task{Source: "nextflow", ReqCPUs: 8, ReqMem: 32 << 30, CPUPct: float64(200 + 10*i),
+			PeakRSS: int64(4+i/2) << 30, Realtime: time.Minute})
+	}
+	p := stats("P", ts)
+	if p.reqCPUs != 8 || p.suggestCPUs != 3 || p.peakMax != 8<<30 || p.suggestMem != 10<<30 || p.cpuEff < 0.25 || p.cpuEff > 0.32 {
+		t.Errorf("%+v", p)
+	}
+	none := stats("Q", []cache.Task{{Source: "sacct", ReqCPUs: -1, ReqMem: -1, CPUPct: -1, PeakRSS: -1, Realtime: -1}})
+	if none.suggestCPUs != -1 || none.suggestMem != -1 || effVals(none)["→ MEM"] != "" {
+		t.Errorf("unknown: %+v", none)
+	}
+}
+
+func TestNoUsageHidesColumns(t *testing.T) {
+	m := loaded(t)
+	m.tab, m.width = historyTab, 187
+	next, _ := m.Update(configMsg(slurm.ParseConfig([]byte("JobAcctGatherType = jobacct_gather/none\n"))))
+	m = next.(Model)
+	for _, c := range m.columns(historyTab) {
+		if c.name == "CPU TIME" || c.name == "MAXRSS" {
+			t.Errorf("%s shown", c.name)
+		}
+	}
+	if !strings.Contains(screen(m), "not recorded here (jobacct_gather/none)") {
+		t.Errorf("no reason given:\n%s", screen(m))
 	}
 }

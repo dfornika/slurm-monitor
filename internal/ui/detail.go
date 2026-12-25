@@ -173,7 +173,7 @@ func (m Model) detailKey(key string) (tea.Model, tea.Cmd, bool) {
 	d := &m.detail
 	page := max(1, m.paneH()-4)
 	switch key {
-	case "tab", "shift+tab", "1", "2", "3", "4", "?", "q":
+	case "tab", "shift+tab", "1", "2", "3", "4", "5", "?", "q":
 		return m, nil, false
 	case "esc", "backspace":
 		if d.log != "" {

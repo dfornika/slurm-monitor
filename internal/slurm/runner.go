@@ -128,7 +128,7 @@ func (r FakeRunner) Tail(path string, max int64) ([]byte, error) {
 	return b, nil
 }
 
-//go:embed testdata/demo
+//go:embed all:testdata/demo
 var demoFiles embed.FS
 
 // Demo is a FakeRunner with the synthetic fixtures in testdata/demo.
@@ -139,6 +139,13 @@ func Demo() FakeRunner {
 	}
 	return FakeRunner{FS: sub}
 }
+
+// DemoFiles are the demo's files, for imports: nextflow/qc-run is a
+// made-up Nextflow run.
+func DemoFiles() fs.FS { return Demo().FS }
+
+// DemoRun is the demo's Nextflow run, in DemoFiles.
+const DemoRun = "nextflow/qc-run"
 
 // DemoUser is the user whose jobs are "mine" in the demo.
 const DemoUser = "alice"

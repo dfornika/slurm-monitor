@@ -1,7 +1,8 @@
 # slurm-monitor
 
-A terminal view of a Slurm cluster: the job queue, the nodes, finished jobs
-and the priority of pending ones. It only reads, through the usual client
+A terminal view of a Slurm cluster: the job queue, the nodes, finished jobs,
+the priority of pending ones, and how much of what Nextflow tasks requested
+they used. It only reads, through the usual client
 commands (`squeue`, `sinfo`, `scontrol`, `sacct`, `sprio`), so any user can
 run it, with no special privileges. Built with
 [Bubble Tea](https://github.com/charmbracelet/bubbletea) v2 and
@@ -24,13 +25,16 @@ artifact of each run), which can be copied to the cluster as it is.
 
 | Key | |
 |---|---|
-| `tab`, `1`-`4` | Queue / Nodes / History / Priority (or click the tab) |
+| `tab`, `1`-`5` | Queue / Nodes / History / Priority / Efficiency (or click the tab) |
 | `↑`/`↓`, `j`/`k`, `pgup`/`pgdn`, `g`/`G` | move the selection |
 | `m` | Queue, History: my jobs only, or everyone's |
 | `u` | Queue, History: pick a user whose jobs to show |
 | `enter` | Queue: the selected job's details (`esc` back) |
 | `l`, `e` | job details: the end of the job's stdout, stderr |
 | `+`, `-` | History: a longer or shorter time window |
+| `i` | Efficiency: import a Nextflow run (a path) |
+| `h` | Efficiency: import the work dirs of History's jobs |
+| `enter`, `esc` | Efficiency: a process's tasks, and back |
 | `/` | filter the rows by text (`enter` keeps it, `esc` clears it) |
 | `s` | change the sort order |
 | `r` | refresh now |
@@ -57,7 +61,9 @@ everyone's, `u` for one user), over the last 24 hours (`+` widens it to
 memory requested (`16G/node`, `500M/cpu`) and the largest MaxRSS of any of
 the job's steps. sacct reports CPU time and MaxRSS only where the cluster
 gathers job accounting (`JobAcctGatherType` other than `jobacct_gather/none`);
-without it they show as `-` and blank, and the tab's title says so. It runs
+slurm-monitor reads that setting from `scontrol show config` at startup, and
+where it is `none` it leaves the two columns out and the tab's title says
+why. It runs
 when the tab is opened and on `r`, not on a timer. Without job accounting
 (slurmdbd), the tab shows sacct's error instead.
 
@@ -67,6 +73,37 @@ add up to it, and the job's name and reason from the queue. Its columns
 start as Queue's do: job id, user, partition, name. It refreshes every 5
 minutes while shown. sprio needs the multifactor priority plugin;
 without it the tab shows sprio's error.
+
+**Efficiency** groups the tasks of Nextflow runs by process (the task name
+without its `(sample)` tag): how many ran, the CPUs and memory they asked
+for, the CPUs they used (median) and the CPU efficiency, the median and
+largest peak memory, and a suggested request. The suggestion is the 95th
+percentile of CPUs used, rounded up, and the largest peak memory plus 25%,
+rounded up to a whole GB. `enter` lists the process's tasks. The numbers
+come from a cache that you fill:
+
+```bash
+slurm-monitor import path/to/launch-dir      # or a trace.txt, or one task's work dir
+```
+
+or `i` on the tab, with the same path. A launch dir is read for its trace
+report (`trace.txt`, `pipeline_info/*trace*.txt`) and its `work/*/*/`
+task dirs; in each task dir, `.command.trace` gives the usage and
+`.command.run` the `#SBATCH` request. `h` reads the work dirs of the jobs on
+History (`sacct` reports a job's WorkDir) for any that are Nextflow tasks.
+Where the cluster records usage, History's CPU time and MaxRSS go into the
+cache too, so jobs that are not Nextflow tasks show up under their job name.
+Importing again updates what is there and adds nothing twice.
+
+The cache is one SQLite file, `~/.local/share/slurm-monitor/cache.db`
+(under `$XDG_DATA_HOME` when that is set), or `--db PATH`. As home
+directories are often on NFS, it uses SQLite's rollback journal, not WAL
+(which needs shared memory that NFS does not give), waits up to 10 s for a
+lock, and writes only while holding a lock file, `cache.db.lock`, which
+says who holds it. If locking fails on your file system, `--db` a path on
+local disk, such as `/tmp/$USER-slurm-monitor.db`, or set `db` in the
+settings file. The SQLite driver is pure Go (`modernc.org/sqlite`), so the
+binary stays static.
 
 **Nodes** shows each node once, with all its partitions: state (with
 Slurm's flags, such as `*` for not responding), CPUs allocated, load, memory
@@ -91,6 +128,10 @@ mouse = true
 # colours for the terminal's background: "auto" (ask the terminal),
 # "dark" or "light"; --theme does the same
 theme = "auto"
+
+# the Efficiency cache, "~/" being your home directory; --db wins.
+# Unset, it is ~/.local/share/slurm-monitor/cache.db.
+# db = "/local/scratch/me/slurm-monitor.db"
 
 # how often each view reruns its command while it is shown (5s at least,
 # to go easy on slurmctld). History runs only when opened and on r.
@@ -149,7 +190,8 @@ sinfo --version
 squeue --noheader -O 'JobID:|,JobArrayID:|,Partition:|,UserName:|,...,ReasonList:|,Name:|'
 sinfo --noheader -N -O 'NodeList:|,PartitionName:|,StateLong:|,CPUsState:|,...,Reason:|'
 scontrol -o show job ID
-sacct --noheader --parsable2 --starttime now-24hours --user ME --format 'JobIDRaw,JobID,State,...,JobName'
+sacct --noheader --parsable2 --starttime now-24hours --user ME --format 'JobIDRaw,JobID,State,...,WorkDir,JobName'
+scontrol show config
 sprio --noheader -o '%i|%r|%u|%Y|%A|%B|%F|%J|%P|%Q|%T'
 ```
 
@@ -178,16 +220,20 @@ one ended.
 
 The files in `internal/slurm/testdata/demo/` are synthetic: made up for
 `--demo` and the tests, not taken from any cluster. With them (or with
-replayed fixtures), History shows the same jobs whatever the window.
+replayed fixtures), History shows the same jobs whatever the window. So is
+the Nextflow run in `nextflow/qc-run/`, which `--demo` imports into a
+throwaway cache.
 
 ## Layout
 
 ```
-main.go                flags: --demo, --fixtures DIR, --config FILE, --theme, --no-mouse, --version
+main.go                flags: --demo, --fixtures DIR, --db FILE, --config FILE, --theme, --no-mouse, --version; import
 term.go                Bubble Tea options for tmux/screen (from fleur)
 internal/config        the settings file
 internal/slurm         the commands, a Runner (exec, or fixtures), the parsers
-internal/ui            the Bubble Tea model: tabs, polling, Queue and Nodes views
+internal/nftrace        Nextflow's trace.txt, .command.trace and .command.run
+internal/cache         the SQLite cache (schema, migrations, lock file)
+internal/ui            the Bubble Tea model: tabs, polling, the views
 cmd/snapshot           render frames to HTML or text (docs, screenshots)
 scripts/capture-fixtures.sh
 ```
@@ -200,7 +246,8 @@ go run ./cmd/snapshot -text -width 100 'Nodes by state|nodes|||1' 'A job|queue||
 ```
 
 Each argument is `Title|TAB|WHO|FILTER|SORT|SELECT|FLAGS|ERROR`, FLAGS
-being any of `help`, `picker`, `detail`, `stdout`, `stderr`, `hours=N`; see
+being any of `help`, `picker`, `detail`, `process`, `stdout`, `stderr`,
+`hours=N`; see
 `cmd/snapshot/main.go`. Add `-fixtures DIR` to render captured output.
 
 ## Tests

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"io/fs"
 	"time"
 
 	"github.com/dfornika/slurm-monitor/internal/slurm"
@@ -25,13 +26,16 @@ type SnapshotOptions struct {
 	Light         bool   // the theme for a light background
 	NoLoadMeter   bool   // Nodes: LOAD as a number only
 	Error         string // show this as the tab's command error
+	Cache         string // the cache file, for Efficiency
+	Files         fs.FS  // for imports (nil: the file system)
+	Process       bool   // Efficiency: open the selected process's tasks
 }
 
 // Snapshot renders one frame of the monitor as it would appear on screen
 // (ANSI text), reading everything through r first.
 func Snapshot(r slurm.Runner, o SnapshotOptions) string {
 	applyTheme(!o.Light, true)
-	m := New(Options{Runner: r, Me: o.Me, Mode: o.Mode, LoadMeter: !o.NoLoadMeter})
+	m := New(Options{Runner: r, Me: o.Me, Mode: o.Mode, LoadMeter: !o.NoLoadMeter, Cache: o.Cache, Files: o.Files})
 	m.width, m.height, m.now, m.sized = o.Width, o.Height, o.Now, true
 	for t, name := range tabNames {
 		if o.Tab == name || o.Tab == lower(name) {
@@ -50,6 +54,9 @@ func Snapshot(r slurm.Runner, o SnapshotOptions) string {
 	}
 	if b, err := r.Run(context.Background(), slurm.VersionCmd); err == nil {
 		m.version = slurm.ParseVersion(b)
+	}
+	if next, _ := m.Update(m.fetchConfig()()); true {
+		m = next.(Model)
 	}
 	for t := range nTabs {
 		msg := m.fetch(t)()
@@ -70,6 +77,10 @@ func Snapshot(r slurm.Runner, o SnapshotOptions) string {
 			if m.done(t, msg.err) {
 				m.prios = msg.prios
 			}
+		case effMsg:
+			if m.done(t, msg.err) {
+				m.eff = msg.tasks
+			}
 		}
 	}
 	if o.Error != "" {
@@ -82,6 +93,10 @@ func Snapshot(r slurm.Runner, o SnapshotOptions) string {
 	m.query, m.help = o.Query, o.Help
 	m.sorts[m.tab] = o.Sort % m.sortCount()
 	m.selectRow(o.Select)
+	if o.Process && m.tab == effTab && m.rowCount() > 0 {
+		m.effProc = m.keyAt(m.cursor())
+		m.selKey[effTab], m.selIdx[effTab] = "", 0
+	}
 	if o.Picker {
 		m = m.openPicker()
 	}

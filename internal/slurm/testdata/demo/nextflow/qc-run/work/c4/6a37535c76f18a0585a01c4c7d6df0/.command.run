@@ -1,0 +1,12 @@
+#!/bin/bash
+#SBATCH -J nf-QC_FASTP_(S08)
+#SBATCH -o internal/slurm/testdata/demo/nextflow/qc-run/work/c4/6a37535c76f18a0585a01c4c7d6df0/.command.log
+#SBATCH --no-requeue
+#SBATCH --signal B:USR2@30
+#SBATCH -c 4
+#SBATCH -t 04:00:00
+#SBATCH --mem 8192M
+### ---
+### name: 'QC:FASTP (S08)'
+### ...
+set -e

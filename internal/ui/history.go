@@ -167,7 +167,10 @@ func (m Model) historyView(width, rows int) (string, string) {
 	if m.query != "" {
 		ttl += dim.Render(" · filter: ") + accentSty.Render(m.query)
 	}
-	if noUsage(jobs) {
+	switch {
+	case m.usage == usageNone:
+		ttl += dim.Render(" · no CPU time or MaxRSS: not recorded here (" + m.acctType + ")")
+	case noUsage(jobs):
 		ttl += dim.Render(" · sacct gave no CPU time or MaxRSS for these jobs")
 	}
 	if n := m.failNote(historyTab, "Job history comes from Slurm's accounting database (slurmdbd), through sacct."); n != "" {

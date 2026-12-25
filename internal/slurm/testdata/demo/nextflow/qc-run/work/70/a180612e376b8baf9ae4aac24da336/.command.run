@@ -1,0 +1,12 @@
+#!/bin/bash
+#SBATCH -J nf-QC_SAMTOOLS_SORT_(S11)
+#SBATCH -o internal/slurm/testdata/demo/nextflow/qc-run/work/70/a180612e376b8baf9ae4aac24da336/.command.log
+#SBATCH --no-requeue
+#SBATCH --signal B:USR2@30
+#SBATCH -c 6
+#SBATCH -t 04:00:00
+#SBATCH --mem 12288M
+### ---
+### name: 'QC:SAMTOOLS_SORT (S11)'
+### ...
+set -e

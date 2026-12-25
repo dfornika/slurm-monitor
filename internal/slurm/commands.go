@@ -71,6 +71,10 @@ var (
 // factors: age, association, fair-share, job size, partition, QOS, TRES.
 const PriorityFormat = "%i|%r|%u|%Y|%A|%B|%F|%J|%P|%Q|%T"
 
+// ConfigCmd is `scontrol show config`, for settings that change what the
+// monitor can show (JobAcctGatherType: whether job usage is recorded).
+var ConfigCmd = Cmd{Name: "scontrol", Args: []string{"show", "config"}, Fixture: "scontrol-config.txt"}
+
 // JobCmd is `scontrol -o show job ID`: one line of Key=Value pairs per job
 // (for an array's pending record, also each of its tasks). The fixture
 // holds every job, as `scontrol -o show job` prints them.
@@ -86,7 +90,7 @@ func JobCmd(id string) Cmd {
 var historyFields = []string{
 	"JobIDRaw", "JobID", "State", "ExitCode", "User", "Account", "Partition",
 	"Submit", "Start", "End", "Elapsed", "TotalCPU", "NCPUS", "NNodes", "ReqMem",
-	"MaxRSS", "NodeList", "JobName",
+	"MaxRSS", "NodeList", "WorkDir", "JobName",
 }
 
 // HistoryFormat is sacct's --format argument.
