@@ -162,7 +162,7 @@ func (m Model) historyView(width, rows int) (string, string) {
 			who = "my jobs (" + m.me + ")"
 		}
 	}
-	ttl := title.Render("History") + "  " + bold.Render(who) + dim.Render(" · last "+windowText(m.histHours)+" · ") +
+	ttl := title.Render("History") + "  " + bold.Render(who) + dim.Render(" · last "+windowText(m.histHours)+m.fromWindow()+" · ") +
 		countText(len(jobs), "finished job", "finished jobs") + dim.Render(" · sort: "+histSorts[m.sorts[historyTab]].name)
 	if m.query != "" {
 		ttl += dim.Render(" · filter: ") + accentSty.Render(m.query)

@@ -6,6 +6,8 @@
 //	slurm-monitor --demo           made-up data, to try it without Slurm
 //	slurm-monitor --fixtures DIR   replay output saved by scripts/capture-fixtures.sh
 //	slurm-monitor import PATH...   keep a Nextflow run's traces in the cache
+//	slurm-monitor collect          write snapshots for views (--from DIR) and other readers
+//	slurm-monitor --from DIR       show collect's snapshots, without running Slurm's commands
 //
 // Settings are read from ~/.config/slurm-monitor/config.toml when it exists
 // (see the README); flags win over it.
@@ -13,17 +15,22 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"flag"
 	"fmt"
 	iofs "io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"os/user"
 	"path/filepath"
+	"syscall"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/dfornika/slurm-monitor/internal/cache"
+	"github.com/dfornika/slurm-monitor/internal/collect"
 	"github.com/dfornika/slurm-monitor/internal/config"
 	"github.com/dfornika/slurm-monitor/internal/slurm"
 	"github.com/dfornika/slurm-monitor/internal/ui"
@@ -36,16 +43,21 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "import" {
 		os.Exit(importCmd(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "collect" {
+		os.Exit(collectCmd(os.Args[2:]))
+	}
 	demo := flag.Bool("demo", false, "show made-up data instead of running Slurm's commands")
 	fixtures := flag.String("fixtures", "", "replay the command output saved in `DIR` by scripts/capture-fixtures.sh")
 	db := flag.String("db", "", "the cache `FILE` (Efficiency; default "+cache.DefaultPath()+"); best on a local disk if NFS locking fails")
 	noMouse := flag.Bool("no-mouse", false, "leave the mouse to the terminal (M switches it in the monitor too)")
+	from := flag.String("from", "", "show the snapshots `DIR` that slurm-monitor collect writes, instead of running Slurm's commands (- for "+config.DefaultSnapshotDir()+")")
 	confPath := flag.String("config", "", "read settings from `FILE` (default "+config.DefaultPath()+", if it exists)")
 	theme := flag.String("theme", "", "colours for a `THEME`: auto (follow the terminal), dark or light")
 	showVersion := flag.Bool("version", false, "show the version and exit")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: slurm-monitor [--demo | --fixtures DIR] [--db FILE] [--config FILE]\n"+
-			"       slurm-monitor import [--db FILE] [--config FILE] PATH...\n\n"+
+		fmt.Fprintf(os.Stderr, "usage: slurm-monitor [--demo | --fixtures DIR | --from DIR] [--db FILE] [--config FILE]\n"+
+			"       slurm-monitor import [--db FILE] [--config FILE] PATH... | --again\n"+
+			"       slurm-monitor collect [--dir DIR] [--db FILE] [--config FILE] [--once]\n\n"+
 			"Watch a Slurm cluster: queue, nodes, history, priority, and what Nextflow\n"+
 			"processes asked for against what they used. Only reads from Slurm.\n\n")
 		flag.PrintDefaults()
@@ -80,9 +92,26 @@ func main() {
 	o := ui.Options{Me: currentUser(), Mouse: conf.Mouse, Theme: conf.Theme, Cache: cmp.Or(*db, conf.DB, cache.DefaultPath()),
 		QueueEvery: conf.Poll.Queue, NodesEvery: conf.Poll.Nodes, PriorityEvery: conf.Poll.Priority, JobEvery: conf.Poll.Job,
 		LoadMeter: conf.Nodes.LoadMeter, LoadLevels: [3]float64(conf.Nodes.LoadLevels)}
+	if set["from"] {
+		conf.From = *from
+	}
+	if conf.From == "-" {
+		conf.From = config.DefaultSnapshotDir()
+	}
 	switch {
 	case *demo && *fixtures != "":
 		fail(fmt.Errorf("use --demo or --fixtures, not both"))
+	case conf.From != "" && (*demo || *fixtures != ""):
+		fail(fmt.Errorf("--from shows collect's snapshots: not with --demo or --fixtures"))
+	case conf.From != "":
+		if _, err := os.Stat(conf.From); err != nil {
+			fail(fmt.Errorf("--from: %w (slurm-monitor collect writes it)", err))
+		}
+		o.From = conf.From
+		o.Runner = slurm.ExecRunner{}
+		if _, err := exec.LookPath("scontrol"); err != nil {
+			o.Runner = slurm.NoSlurm{}
+		}
 	case *demo:
 		o.Runner, o.Me, o.Mode = slurm.Demo(), slurm.DemoUser, "demo: made-up data"
 		// a cache of its own, with the made-up Nextflow run in it
@@ -164,6 +193,62 @@ func importCmd(args []string) int {
 // nil) into the cache at db.
 func importInto(db string, files iofs.FS, p string) (string, error) {
 	return ui.Import(db, files, p)
+}
+
+// collectCmd is `slurm-monitor collect`: write snapshots of the cluster
+// for views (--from) and other readers, and keep the Efficiency cache.
+func collectCmd(args []string) int {
+	fs := flag.NewFlagSet("collect", flag.ExitOnError)
+	dir := fs.String("dir", "", "write the snapshots in `DIR` (default "+config.DefaultSnapshotDir()+")")
+	db := fs.String("db", "", "keep usage in the cache `FILE` (default "+cache.DefaultPath()+"); none: no cache")
+	confPath := fs.String("config", "", "read settings from `FILE` (default "+config.DefaultPath()+", if it exists)")
+	once := fs.Bool("once", false, "read everything once, then stop (for cron, or to try it)")
+	demo := fs.Bool("demo", false, "collect the made-up data, to try it without Slurm")
+	fs.Usage = func() {
+		fmt.Fprintf(os.Stderr, "usage: slurm-monitor collect [--dir DIR] [--db FILE] [--config FILE] [--once]\n\n"+
+			"Read the queue, nodes, priority and every user's history at the settings'\n"+
+			"intervals, and write them as JSON files to DIR for slurm-monitor --from DIR\n"+
+			"(and other readers); keep finished jobs' usage in the Efficiency cache.\n"+
+			"One collect runs per DIR; run it as a systemd user service (see the README).\n\n")
+		fs.PrintDefaults()
+	}
+	fs.Parse(args)
+	if fs.NArg() > 0 {
+		fs.Usage()
+		return 2
+	}
+	conf, err := loadConfig(*confPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "slurm-monitor:", err)
+		return 1
+	}
+	o := collect.Options{
+		Dir:  cmp.Or(*dir, conf.Collect.Dir, config.DefaultSnapshotDir()),
+		User: currentUser(),
+		Every: map[string]time.Duration{collect.KindQueue: conf.Poll.Queue, collect.KindNodes: conf.Poll.Nodes,
+			collect.KindPriority: conf.Poll.Priority, collect.KindHistory: conf.Poll.History},
+		HistoryHours: conf.Collect.HistoryHours,
+		Cache:        cmp.Or(*db, conf.DB, cache.DefaultPath()),
+		Once:         *once,
+		Log:          os.Stderr,
+		Runner:       slurm.ExecRunner{},
+	}
+	if *db == "none" {
+		o.Cache = ""
+	}
+	if *demo {
+		o.Runner, o.Files = slurm.Demo(), slurm.DemoFiles()
+	} else if _, err := exec.LookPath("squeue"); err != nil {
+		fmt.Fprintln(os.Stderr, "slurm-monitor: squeue is not on PATH; collect runs where Slurm's commands do")
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := collect.Run(ctx, o); err != nil {
+		fmt.Fprintln(os.Stderr, "slurm-monitor:", err)
+		return 1
+	}
+	return 0
 }
 
 // loadConfig reads the settings file at path, or at the usual place when
