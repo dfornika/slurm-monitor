@@ -23,6 +23,7 @@ type SnapshotOptions struct {
 	Detail        bool   // Queue: open the selected job's details
 	DetailMax     bool   // with Detail: in the whole pane, not a panel
 	Log           string // with Detail: "stdout" or "stderr"
+	Sub           string // with Detail: the sub-tab, "info", "script", "files", "out" or "err"
 	Help, Picker  bool   // show the help or the user picker
 	Light         bool   // the theme for a light background
 	NoLoadMeter   bool   // Nodes: LOAD as a number only
@@ -104,6 +105,17 @@ func Snapshot(r slurm.Runner, o SnapshotOptions) string {
 	if o.Detail && m.tab == queueTab {
 		m.detail, m.detailMax = detailState{open: true, id: m.keyAt(m.cursor())}, o.DetailMax
 		m.gotJob(m.fetchJob(m.detail.id)().(jobMsg))
+		if m.detail.rec != nil {
+			m.gotWork(m.fetchWork()().(workMsg))
+		}
+		for s, name := range subNames {
+			if o.Sub != "" && lower(name) == o.Sub {
+				m.setSub(s)
+				if m.detail.log != "" {
+					m.gotLog(m.fetchLog()().(logMsg))
+				}
+			}
+		}
 		if o.Log != "" {
 			m.detail.log = o.Log
 			m.gotLog(m.fetchLog()().(logMsg))

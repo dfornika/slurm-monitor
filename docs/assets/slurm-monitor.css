@@ -1,0 +1,20 @@
+/* slurm-monitor's colours, after the terminal view: slate and amber. */
+:root {
+  --md-primary-fg-color: #2b303b;
+  --md-primary-fg-color--light: #3b4252;
+  --md-primary-fg-color--dark: #20242d;
+  --md-primary-bg-color: #fff;
+  --md-primary-bg-color--light: #ffffffb3;
+}
+[data-md-color-scheme="default"] {
+  --md-accent-fg-color: #b45309;
+  --md-typeset-a-color: #a34a07;
+}
+[data-md-color-scheme="slate"] {
+  --md-hue: 220;
+  --md-accent-fg-color: #e6b450;
+  --md-typeset-a-color: #e6b450;
+}
+.md-typeset table:not([class]) { font-size: .7rem; }
+/* screenshots: the terminal's own frames */
+.md-typeset img.shot { border-radius: .4rem; box-shadow: 0 .3rem 1.4rem #0004; width: 100%; }

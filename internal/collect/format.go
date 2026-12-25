@@ -1,6 +1,6 @@
 // Package collect writes snapshots of a Slurm cluster's state to a
 // directory, as JSON files that slurm-monitor views (--from DIR) and other
-// programs (a web page, say) read. See the README for the format.
+// programs (a web page, say) read. docs/snapshots.md describes the format.
 package collect
 
 import (

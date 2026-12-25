@@ -10,7 +10,7 @@
 //	slurm-monitor --from DIR       show collect's snapshots, without running Slurm's commands
 //
 // Settings are read from ~/.config/slurm-monitor/config.toml when it exists
-// (see the README); flags win over it.
+// (see docs/config.md); flags win over it.
 package main
 
 import (
@@ -214,7 +214,7 @@ func collectCmd(args []string) int {
 			"Read the queue, nodes, priority and every user's history at the settings'\n"+
 			"intervals, and write them as JSON files to DIR for slurm-monitor --from DIR\n"+
 			"(and other readers); keep finished jobs' usage in the Efficiency cache.\n"+
-			"One collect runs per DIR; run it as a systemd user service (see the README).\n\n")
+			"One collect runs per DIR; run it as a systemd user service (see docs/collect.md).\n\n")
 		fs.PrintDefaults()
 	}
 	fs.Parse(args)
