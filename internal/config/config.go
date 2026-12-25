@@ -21,14 +21,23 @@ const MinPoll = 5 * time.Second
 // Config holds the settings. Load fills in defaults for what the file leaves
 // out.
 type Config struct {
-	Mouse      bool       `toml:"mouse"`
-	Theme      string     `toml:"theme"` // auto, dark or light
-	DB         string     `toml:"db"`    // the cache file, or "" for the usual place
-	From       string     `toml:"from"`  // views: show collect's snapshots in this directory
+	Mouse bool   `toml:"mouse"`
+	Theme string `toml:"theme"` // auto, dark or light
+	DB    string `toml:"db"`    // the cache file, or "" for the usual place
+	From  string `toml:"from"`  // views: show collect's snapshots in this directory
+	// Nextflow: "auto" (a job whose work dir holds .command.run is a
+	// Nextflow task: its details show its script and files), "on", "off"
+	Nextflow   string     `toml:"nextflow"`
 	Poll       Poll       `toml:"poll"`
 	Nodes      Nodes      `toml:"nodes"`
 	Collect    Collect    `toml:"collect"`
 	Efficiency Efficiency `toml:"efficiency"`
+	Viewer     Viewer     `toml:"viewer"`
+}
+
+// Viewer is the file viewer's settings.
+type Viewer struct {
+	MaxMB int `toml:"max_mb"` // how much of a file's end it reads
 }
 
 // Efficiency are the Efficiency tab's settings.
@@ -69,6 +78,8 @@ func Default() Config {
 			History: 10 * time.Minute},
 		Collect:    Collect{HistoryHours: 24},
 		Efficiency: Efficiency{Days: 30},
+		Nextflow:   "auto",
+		Viewer:     Viewer{MaxMB: 4},
 		Nodes:      Nodes{LoadMeter: true, LoadLevels: []float64{0.7, 0.9, 1.0}},
 	}
 }
@@ -149,6 +160,14 @@ func (c Config) check() error {
 	}
 	if h := c.Collect.HistoryHours; h < 1 || h > 24*31 {
 		return fmt.Errorf("collect.history_hours = %d: give 1 to 744", h)
+	}
+	switch c.Nextflow {
+	case "auto", "on", "off":
+	default:
+		return fmt.Errorf("nextflow = %q: use auto, on or off", c.Nextflow)
+	}
+	if c.Viewer.MaxMB < 1 || c.Viewer.MaxMB > 1024 {
+		return fmt.Errorf("viewer.max_mb = %d: give 1 to 1024", c.Viewer.MaxMB)
 	}
 	if c.Efficiency.Days < 0 {
 		return fmt.Errorf("efficiency.days = %d: give 0 (all time) or more", c.Efficiency.Days)

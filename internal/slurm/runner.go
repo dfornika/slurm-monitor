@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -116,14 +115,12 @@ func (r FakeRunner) Run(_ context.Context, c Cmd) ([]byte, error) {
 	return b, err
 }
 
-// Tail reads logs/<the path's base name> from FS.
+// Tail reads the file at path in FS, as if FS were the file system's
+// root (the demo's job output is at its jobs' paths).
 func (r FakeRunner) Tail(path string, max int64) ([]byte, error) {
-	b, err := fs.ReadFile(r.FS, "logs/"+filepath.Base(path))
+	b, _, err := TailFS(r.FS, path, max)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, fs.ErrNotExist)
-	}
-	if int64(len(b)) > max {
-		b = b[int64(len(b))-max:]
 	}
 	return b, nil
 }
@@ -137,7 +134,7 @@ func Demo() FakeRunner {
 	if err != nil {
 		panic(err)
 	}
-	return FakeRunner{FS: sub}
+	return FakeRunner{FS: LinkFS{sub}}
 }
 
 // DemoFiles are the demo's files, for imports: nextflow/qc-run is a

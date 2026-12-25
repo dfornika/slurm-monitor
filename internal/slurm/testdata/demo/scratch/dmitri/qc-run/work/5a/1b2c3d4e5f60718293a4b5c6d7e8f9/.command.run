@@ -1,0 +1,26 @@
+#!/bin/bash
+#SBATCH -J nf-QC_SPADES_(S07)
+#SBATCH -o /scratch/dmitri/qc-run/work/5a/1b2c3d4e5f60718293a4b5c6d7e8f9/.command.log
+#SBATCH --no-requeue
+#SBATCH --signal B:USR2@30
+#SBATCH -c 8
+#SBATCH --mem 8192M
+#SBATCH -p cpu
+NXF_CHDIR=/scratch/dmitri/qc-run/work/5a/1b2c3d4e5f60718293a4b5c6d7e8f9
+# NEXTFLOW TASK: QC:SPADES (S07)
+set -e
+set -u
+### ---
+### name: 'QC:SPADES (S07)'
+### container: 'quay.io/biocontainers/spades:3.15.5--h95f258a_1'
+### outputs:
+### - 'S07.contigs.fa'
+### ...
+nxf_main() {
+    trap on_exit EXIT
+    trap on_term TERM INT USR2
+    [[ "${NXF_CHDIR:-}" ]] && cd "$NXF_CHDIR"
+    echo $$ > .command.begin
+    /bin/bash -ue .command.sh > .command.out 2> .command.err
+}
+$NXF_ENTRY
