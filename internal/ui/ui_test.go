@@ -211,7 +211,7 @@ func TestNatural(t *testing.T) {
 }
 
 func TestLayoutColumns(t *testing.T) {
-	cols := layoutColumns(queueColumns, 80)
+	cols := layoutColumns(queueColumns, 80, nil)
 	need := len(cols) - 1
 	names := []string{}
 	for _, c := range cols {
@@ -348,5 +348,111 @@ func TestNoFrameBeforeTheSize(t *testing.T) {
 	m := New(Options{Runner: slurm.Demo()})
 	if c := m.View().Content; c != "" {
 		t.Errorf("drew %d bytes before knowing the size", len(c))
+	}
+}
+
+func TestMidTrunc(t *testing.T) {
+	name := "nf-THRESHOLD_READ_QC_AND_DEHOSTING_DEHOST(BC26-S0412)"
+	got := midTrunc(name, 30)
+	if ansi.StringWidth(got) != 30 || !strings.HasPrefix(got, "nf-THRESHOLD") || !strings.HasSuffix(got, "(BC26-S0412)") {
+		t.Errorf("midTrunc = %q", got)
+	}
+	if midTrunc("short", 30) != "short" {
+		t.Error("a short name changed")
+	}
+}
+
+// width is a column's width as laid out now.
+func width(m Model, name string) int {
+	for _, c := range m.columns(m.tab) {
+		if c.name == name {
+			return c.w
+		}
+	}
+	return -1
+}
+
+func TestResizeKeepsTheTableWidth(t *testing.T) {
+	m := loaded(t)
+	name := width(m, "NAME")
+	m = send(m, ">", ">") // the cursor starts on NAME
+	if got := width(m, "NAME"); got != name+4 {
+		t.Errorf("NAME %d → %d, want +4", name, got)
+	}
+	if n := need(m.columns(queueTab)); n != m.tableWidth() {
+		t.Errorf("the table takes %d of %d", n, m.tableWidth())
+	}
+	m = send(m, "]", "<") // STATE, narrower: the room goes to the last column
+	if width(m, "STATE") != 8 || need(m.columns(queueTab)) != m.tableWidth() {
+		t.Errorf("STATE %d, table %d", width(m, "STATE"), need(m.columns(queueTab)))
+	}
+	m = send(m, "esc")
+	if m.colMode || m.colW[queueTab] == nil {
+		t.Error("esc should hide the column cursor and keep the widths")
+	}
+}
+
+func TestDragStateRightWidensName(t *testing.T) {
+	m := loaded(t)
+	cols := m.columns(queueTab)
+	x := tableX
+	for _, c := range cols {
+		if c.name == "STATE" {
+			break
+		}
+		x += c.w + 1
+	}
+	name := width(m, "NAME")
+	next, _ := m.Update(tea.MouseClickMsg{X: x + 2, Y: headingY, Button: tea.MouseLeft})
+	next, _ = next.(Model).Update(tea.MouseMotionMsg{X: x + 12, Y: headingY, Button: tea.MouseLeft})
+	next, _ = next.(Model).Update(tea.MouseReleaseMsg{X: x + 12, Y: headingY, Button: tea.MouseLeft})
+	m = next.(Model)
+	if got := width(m, "NAME"); got != name+10 {
+		t.Errorf("NAME %d → %d, want +10", name, got)
+	}
+	if n := need(m.columns(queueTab)); n != m.tableWidth() {
+		t.Errorf("the table takes %d of %d", n, m.tableWidth())
+	}
+	// and back left, past where it started: narrower
+	next, _ = m.Update(tea.MouseClickMsg{X: x + 12, Y: headingY, Button: tea.MouseLeft})
+	next, _ = next.(Model).Update(tea.MouseMotionMsg{X: x + 7, Y: headingY, Button: tea.MouseLeft})
+	if got := width(next.(Model), "NAME"); got != name+5 {
+		t.Errorf("NAME back to %d, want %d", got, name+5)
+	}
+}
+
+func TestAutoFit(t *testing.T) {
+	m := loaded(t)
+	m.width = 200
+	m = send(m, "=")
+	if !m.fit[queueTab] {
+		t.Fatal("= should fit the columns")
+	}
+	// the longest demo job name fits whole at 200 columns
+	longest := 0
+	for _, j := range m.shownJobs() {
+		longest = max(longest, len(j.Name))
+	}
+	if w := width(m, "NAME"); w < longest {
+		t.Errorf("NAME %d, the longest name %d", w, longest)
+	}
+	if n := need(m.columns(queueTab)); n != m.tableWidth() {
+		t.Errorf("the table takes %d of %d", n, m.tableWidth())
+	}
+	m = send(m, "=")
+	if m.fit[queueTab] || m.colW[queueTab] != nil {
+		t.Error("= again should go back to the usual widths")
+	}
+}
+
+func TestMouseIsOptional(t *testing.T) {
+	m := New(Options{Runner: slurm.Demo(), Mouse: true})
+	m.sized = true
+	if m.View().MouseMode != tea.MouseModeCellMotion {
+		t.Error("mouse on: no cell motion")
+	}
+	m = send(m, "M")
+	if m.View().MouseMode != tea.MouseModeNone {
+		t.Error("M should give the mouse back to the terminal")
 	}
 }

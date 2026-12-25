@@ -142,6 +142,23 @@ func meter(used, total, w int, kind string) string {
 	return colored(kind, strings.Repeat("━", n)) + trackSty.Render(strings.Repeat("─", w-n))
 }
 
+// nodeVals are a node's cells, as plain text (the CPU meter aside).
+func nodeVals(n slurm.Node) map[string]string {
+	load := "-"
+	if n.Load >= 0 {
+		load = fmt.Sprintf("%.1f", n.Load)
+	}
+	memory := mem(n.MemoryMB)
+	if n.AllocMemMB > 0 {
+		memory = mem(n.AllocMemMB) + "/" + memory
+	}
+	return map[string]string{
+		"NODE": n.Name, "STATE": n.State, "CPUS": fmt.Sprintf("%d/%d", n.CPUsAlloc, n.CPUsTotal),
+		"LOAD": load, "MEMORY": memory, "PARTITIONS": strings.Join(n.Partitions, ","),
+		"GRES": n.Gres, "REASON": n.Reason,
+	}
+}
+
 // meterPlain is meter without colours, for the selected row.
 func meterPlain(used, total, w int) string {
 	n := 0
@@ -169,28 +186,16 @@ func (m Model) nodesView(width, rows int) (string, string) {
 	if m.query != "" {
 		ttl += dim.Render(" · filter: ") + accentSty.Render(m.query)
 	}
-	cols := layoutColumns(nodeColumns, width)
+	cols := m.columns(nodesTab)
 	sel := m.cursor()
 	start, end := window(m.top[nodesTab], sel, len(nodes), rows)
 	ttl += scrollNote(start, end, len(nodes))
 
-	lines := []string{headings(cols)}
+	lines := []string{headings(cols, m.curCol(nodesTab))}
 	for i := start; i < end; i++ {
 		n := nodes[i]
 		kind := nodeKind(n.BaseState())
-		load := "-"
-		if n.Load >= 0 {
-			load = fmt.Sprintf("%.1f", n.Load)
-		}
-		memory := mem(n.MemoryMB)
-		if n.AllocMemMB > 0 {
-			memory = mem(n.AllocMemMB) + "/" + memory
-		}
-		vals := map[string]string{
-			"NODE": n.Name, "STATE": n.State, "CPUS": fmt.Sprintf("%d/%d", n.CPUsAlloc, n.CPUsTotal),
-			"LOAD": load, "MEMORY": memory, "PARTITIONS": strings.Join(n.Partitions, ","),
-			"GRES": n.Gres, "REASON": n.Reason,
-		}
+		vals := nodeVals(n)
 		if i == sel {
 			vals[""] = meterPlain(n.CPUsAlloc, n.CPUsTotal, 10)
 			lines = append(lines, selSty.Render(padR(cells(cols, vals), width)))

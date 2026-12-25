@@ -97,7 +97,7 @@ var histColumns = []column{
 	{name: "JOBID", w: 13, rank: 100},
 	{name: "USER", w: 9, rank: 60},
 	{name: "PARTITION", w: 9, rank: 40},
-	{name: "NAME", w: 12, flex: true},
+	{name: "NAME", w: 12, flex: true, mid: true},
 	{name: "STATE", w: 11, rank: 95},
 	{name: "EXIT", w: 5, right: true, rank: 90},
 	{name: "ENDED", w: 12, rank: 70},
@@ -106,7 +106,25 @@ var histColumns = []column{
 	{name: "CPUS", w: 4, right: true, rank: 55},
 	{name: "REQMEM", w: 7, right: true, rank: 75},
 	{name: "MAXRSS", w: 7, right: true, rank: 80},
-	{name: "NODELIST", w: 10, flex: true},
+	{name: "NODELIST", w: 12, rank: 45},
+}
+
+// histVals are a finished job's cells, as plain text.
+func histVals(j slurm.HistJob) map[string]string {
+	code := j.ExitCode
+	if c, sig, ok := strings.Cut(code, ":"); ok && sig == "0" {
+		code = c
+	}
+	ended := ""
+	if !j.End.IsZero() {
+		ended = j.End.Format("Jan 02 15:04")
+	}
+	return map[string]string{
+		"JOBID": j.DisplayID, "USER": j.User, "PARTITION": j.Partition, "NAME": j.Name,
+		"STATE": j.State, "EXIT": code, "ENDED": ended, "ELAPSED": dur(j, "elapsed"),
+		"CPU TIME": dur(j, "cpu"), "CPUS": strconv.Itoa(j.CPUs), "REQMEM": j.ReqMem,
+		"MAXRSS": bytes(j.MaxRSS), "NODELIST": j.NodeList,
+	}
 }
 
 func (m Model) historyView(width, rows int) (string, string) {
@@ -126,27 +144,15 @@ func (m Model) historyView(width, rows int) (string, string) {
 	if n := m.failNote(historyTab, "Job history comes from Slurm's accounting database (slurmdbd), through sacct."); n != "" {
 		return ttl, n
 	}
-	cols := layoutColumns(histColumns, width)
+	cols := m.columns(historyTab)
 	sel := m.cursor()
 	start, end := window(m.top[historyTab], sel, len(jobs), rows)
 	ttl += scrollNote(start, end, len(jobs))
-	lines := []string{headings(cols)}
+	lines := []string{headings(cols, m.curCol(historyTab))}
 	for i := start; i < end; i++ {
 		j := jobs[i]
-		code := j.ExitCode
-		if c, sig, ok := strings.Cut(code, ":"); ok && sig == "0" {
-			code = c
-		}
-		ended := ""
-		if !j.End.IsZero() {
-			ended = j.End.Format("Jan 02 15:04")
-		}
-		vals := map[string]string{
-			"JOBID": j.DisplayID, "USER": j.User, "PARTITION": j.Partition, "NAME": j.Name,
-			"STATE": j.State, "EXIT": code, "ENDED": ended, "ELAPSED": dur(j, "elapsed"),
-			"CPU TIME": dur(j, "cpu"), "CPUS": strconv.Itoa(j.CPUs), "REQMEM": j.ReqMem,
-			"MAXRSS": bytes(j.MaxRSS), "NODELIST": j.NodeList,
-		}
+		vals := histVals(j)
+		code := vals["EXIT"]
 		if i == sel {
 			lines = append(lines, selSty.Render(padR(cells(cols, vals), width)))
 			continue

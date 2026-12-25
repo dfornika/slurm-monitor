@@ -26,6 +26,7 @@ var version = "dev"
 func main() {
 	demo := flag.Bool("demo", false, "show made-up data instead of running Slurm's commands")
 	fixtures := flag.String("fixtures", "", "replay the command output saved in `DIR` by scripts/capture-fixtures.sh")
+	noMouse := flag.Bool("no-mouse", false, "leave the mouse to the terminal (M switches it in the monitor too)")
 	showVersion := flag.Bool("version", false, "show the version and exit")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: slurm-monitor [--demo | --fixtures DIR]\n\n"+
@@ -41,7 +42,7 @@ func main() {
 		return
 	}
 
-	o := ui.Options{Me: currentUser()}
+	o := ui.Options{Me: currentUser(), Mouse: !*noMouse}
 	switch {
 	case *demo && *fixtures != "":
 		fail(fmt.Errorf("use --demo or --fixtures, not both"))

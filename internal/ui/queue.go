@@ -130,14 +130,14 @@ var queueColumns = []column{
 	{name: "JOBID", w: 13, rank: 100},
 	{name: "USER", w: 9, rank: 90},
 	{name: "PARTITION", w: 9, rank: 50},
-	{name: "NAME", w: 12, flex: true},
+	{name: "NAME", w: 12, flex: true, mid: true},
 	{name: "STATE", w: 10, rank: 95},
 	{name: "TIME", w: 10, right: true, rank: 80},
 	{name: "LIMIT", w: 10, right: true, rank: 40},
 	{name: "NODES", w: 5, right: true, rank: 60},
 	{name: "CPUS", w: 4, right: true, rank: 70},
 	{name: "MEM", w: 5, right: true, rank: 30},
-	{name: "REASON / NODELIST", w: 14, flex: true},
+	{name: "REASON / NODELIST", w: 18, rank: 85},
 }
 
 // queueView is the Queue pane: its title and body (column headings, then
@@ -156,19 +156,15 @@ func (m Model) queueView(width, rows int) (string, string) {
 	if m.query != "" {
 		ttl += dim.Render(" · filter: ") + accentSty.Render(m.query)
 	}
-	cols := layoutColumns(queueColumns, width)
+	cols := m.columns(queueTab)
 	sel := m.cursor()
 	start, end := window(m.top[queueTab], sel, len(jobs), rows)
 	ttl += scrollNote(start, end, len(jobs))
 
-	lines := []string{headings(cols)}
+	lines := []string{headings(cols, m.curCol(queueTab))}
 	for i := start; i < end; i++ {
 		j := jobs[i]
-		vals := map[string]string{
-			"JOBID": j.DisplayID, "USER": j.User, "PARTITION": j.Partition, "NAME": j.Name,
-			"STATE": j.State, "TIME": j.TimeUsed, "LIMIT": j.TimeLimit, "NODES": j.Nodes,
-			"CPUS": strconv.Itoa(j.CPUs), "MEM": j.MinMemory, "REASON / NODELIST": j.Reason,
-		}
+		vals := jobVals(j)
 		if i == sel {
 			lines = append(lines, selSty.Render(padR(cells(cols, vals), width)))
 			continue
@@ -183,6 +179,15 @@ func (m Model) queueView(width, rows int) (string, string) {
 		lines = append(lines, dim.Render(m.emptyNote(queueTab)))
 	}
 	return ttl, strings.Join(lines, "\n")
+}
+
+// jobVals are a job's cells, as plain text.
+func jobVals(j slurm.Job) map[string]string {
+	return map[string]string{
+		"JOBID": j.DisplayID, "USER": j.User, "PARTITION": j.Partition, "NAME": j.Name,
+		"STATE": j.State, "TIME": j.TimeUsed, "LIMIT": j.TimeLimit, "NODES": j.Nodes,
+		"CPUS": strconv.Itoa(j.CPUs), "MEM": j.MinMemory, "REASON / NODELIST": j.Reason,
+	}
 }
 
 // emptyNote says why a table has no rows.
