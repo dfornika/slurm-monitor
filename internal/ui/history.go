@@ -68,6 +68,9 @@ func (m Model) shownHist() []slurm.HistJob {
 func dur(j slurm.HistJob, which string) string {
 	d := j.Elapsed
 	if which == "cpu" {
+		if j.TotalCPU == 0 { // sacct reported none (or none was used)
+			return "-"
+		}
 		d = j.TotalCPU
 	}
 	s := int64(d.Seconds())
@@ -104,9 +107,32 @@ var histColumns = []column{
 	{name: "ELAPSED", w: 11, right: true, rank: 85},
 	{name: "CPU TIME", w: 11, right: true, rank: 50},
 	{name: "CPUS", w: 4, right: true, rank: 55},
-	{name: "REQMEM", w: 7, right: true, rank: 75},
+	{name: "REQMEM", w: 9, right: true, rank: 75},
 	{name: "MAXRSS", w: 7, right: true, rank: 80},
 	{name: "NODELIST", w: 12, rank: 45},
+}
+
+// noUsage: no job shown has a CPU time or a MaxRSS from sacct, as when the
+// cluster does not gather job accounting (JobAcctGatherType=none).
+func noUsage(jobs []slurm.HistJob) bool {
+	for _, j := range jobs {
+		if j.TotalCPU > 0 || j.MaxRSS >= 0 {
+			return false
+		}
+	}
+	return len(jobs) > 0
+}
+
+// reqMem writes sacct's ReqMem plainly: 16Gn is 16G a node, 500Mc 500M a
+// CPU (Slurm 20.11 marks which with n or c).
+func reqMem(s string) string {
+	switch {
+	case strings.HasSuffix(s, "n"):
+		return strings.TrimSuffix(s, "n") + "/node"
+	case strings.HasSuffix(s, "c"):
+		return strings.TrimSuffix(s, "c") + "/cpu"
+	}
+	return s
 }
 
 // histVals are a finished job's cells, as plain text.
@@ -122,7 +148,7 @@ func histVals(j slurm.HistJob) map[string]string {
 	return map[string]string{
 		"JOBID": j.DisplayID, "USER": j.User, "PARTITION": j.Partition, "NAME": j.Name,
 		"STATE": j.State, "EXIT": code, "ENDED": ended, "ELAPSED": dur(j, "elapsed"),
-		"CPU TIME": dur(j, "cpu"), "CPUS": strconv.Itoa(j.CPUs), "REQMEM": j.ReqMem,
+		"CPU TIME": dur(j, "cpu"), "CPUS": strconv.Itoa(j.CPUs), "REQMEM": reqMem(j.ReqMem),
 		"MAXRSS": bytes(j.MaxRSS), "NODELIST": j.NodeList,
 	}
 }
@@ -140,6 +166,9 @@ func (m Model) historyView(width, rows int) (string, string) {
 		countText(len(jobs), "finished job", "finished jobs") + dim.Render(" · sort: "+histSorts[m.sorts[historyTab]].name)
 	if m.query != "" {
 		ttl += dim.Render(" · filter: ") + accentSty.Render(m.query)
+	}
+	if noUsage(jobs) {
+		ttl += dim.Render(" · sacct gave no CPU time or MaxRSS for these jobs")
 	}
 	if n := m.failNote(historyTab, "Job history comes from Slurm's accounting database (slurmdbd), through sacct."); n != "" {
 		return ttl, n

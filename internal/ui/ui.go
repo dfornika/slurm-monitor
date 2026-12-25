@@ -373,19 +373,16 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "?":
 		m.help = true
 	case "tab", "shift+tab", "1", "2", "3", "4":
+		t := m.tab
 		switch key {
 		case "tab":
-			m.tab = (m.tab + 1) % nTabs
+			t = (m.tab + 1) % nTabs
 		case "shift+tab":
-			m.tab = (m.tab + nTabs - 1) % nTabs
+			t = (m.tab + nTabs - 1) % nTabs
 		default:
-			m.tab = tab(key[0] - '1')
+			t = tab(key[0] - '1')
 		}
-		m.query = ""
-		if m.tab == historyTab { // refreshed each time it is opened
-			m.refetch(historyTab)
-		}
-		cmd := m.poll()
+		cmd := m.switchTab(t)
 		return m, cmd
 	case "r":
 		m.refetch(m.tab)
@@ -483,6 +480,16 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.selectRow(n - 1)
 	}
 	return m, nil
+}
+
+// switchTab shows tab t, and runs its command if it is due (History's
+// each time it is opened).
+func (m *Model) switchTab(t tab) tea.Cmd {
+	m.tab, m.query = t, ""
+	if t == historyTab {
+		m.refetch(historyTab)
+	}
+	return m.poll()
 }
 
 func (m Model) sortCount() int {
@@ -615,18 +622,35 @@ func (m Model) render() string {
 	return lipgloss.JoinVertical(lipgloss.Left, lines...)
 }
 
+// tabBar is the top line: the name, then the tabs (which a click opens).
 func (m Model) tabBar() string {
-	out := title.Render("slurm-monitor") + "  "
+	out := title.Render(appName) + "  "
 	for t := range nTabs {
-		label := fmt.Sprintf(" %d %s ", t+1, tabNames[t])
 		if t == m.tab {
-			out += tabOn.Render(label)
+			out += tabOn.Render(tabLabel(t))
 		} else {
-			out += dim.Render(label)
+			out += dim.Render(tabLabel(t))
 		}
 		out += " "
 	}
 	return out
+}
+
+const appName = "slurm-monitor"
+
+func tabLabel(t tab) string { return fmt.Sprintf(" %d %s ", t+1, tabNames[t]) }
+
+// tabAt is the tab whose label is at screen column x of the top line, or -1.
+func tabAt(x int) tab {
+	at := len(appName) + 2
+	for t := range nTabs {
+		w := len(tabLabel(t))
+		if x >= at && x < at+w {
+			return t
+		}
+		at += w + 1
+	}
+	return -1
 }
 
 // statusBar: Slurm's version, when the shown tab was refreshed, and errors.

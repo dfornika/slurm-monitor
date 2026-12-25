@@ -456,3 +456,33 @@ func TestMouseIsOptional(t *testing.T) {
 		t.Error("M should give the mouse back to the terminal")
 	}
 }
+
+func TestClickATab(t *testing.T) {
+	m := loaded(t)
+	for want := range nTabs {
+		x := len(appName) + 2
+		for t := range want {
+			x += len(tabLabel(t)) + 1
+		}
+		next, _ := m.Update(tea.MouseClickMsg{X: x + 2, Y: 0, Button: tea.MouseLeft})
+		if got := next.(Model).tab; got != want {
+			t.Errorf("a click at %d opened tab %d, want %d", x+2, got, want)
+		}
+	}
+	if tabAt(1) != -1 {
+		t.Error("the name is not a tab")
+	}
+}
+
+func TestHistoryCells(t *testing.T) {
+	if reqMem("16Gn") != "16G/node" || reqMem("500Mc") != "500M/cpu" || reqMem("4G") != "4G" {
+		t.Errorf("reqMem: %q %q %q", reqMem("16Gn"), reqMem("500Mc"), reqMem("4G"))
+	}
+	j := slurm.HistJob{Elapsed: 86 * time.Second, MaxRSS: -1}
+	if v := histVals(j); v["CPU TIME"] != "-" || v["MAXRSS"] != "" || v["ELAPSED"] != "00:01:26" {
+		t.Errorf("no usage: %v", v)
+	}
+	if !noUsage([]slurm.HistJob{j}) || noUsage([]slurm.HistJob{{TotalCPU: time.Second, MaxRSS: -1}}) {
+		t.Error("noUsage")
+	}
+}
