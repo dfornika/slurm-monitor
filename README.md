@@ -34,6 +34,9 @@ artifact of each run), which can be copied to the cluster as it is.
 | `/` | filter the rows by text (`enter` keeps it, `esc` clears it) |
 | `s` | change the sort order |
 | `r` | refresh now |
+| `[`, `]`, `<`, `>` | pick a column, make it narrower or wider |
+| `=` | fit the columns to what they hold (again: back to the usual widths) |
+| `M` | mouse on or off |
 | `?` | help |
 | `q` | quit |
 
@@ -80,8 +83,18 @@ allocated, GRES, and the reason a node is down or drained.
   newer ones and misplace text.
 - **Times** are read with `SLURM_TIME_FORMAT=standard`, whatever the user's
   own setting.
-- The mouse is left to the terminal, so text (a job id) can be selected and
-  copied as usual.
+- **Column widths.** The job name takes the room the other columns leave,
+  and a name too long for it is cut in the middle, so its end (often a
+  sample id) still shows. `[`/`]` and `<`/`>` resize a column; with the
+  mouse, drag a column's heading: dragging STATE right widens NAME, the
+  column on its left. A wider column takes its room from the name, else
+  from the columns to its right. `=` fits the columns to what they hold
+  (once: widths do not follow the data), and `=` again goes back. Widths
+  change only when you change them or the terminal is resized.
+- **The mouse** is captured for dragging headings, clicking rows and the
+  wheel, using standard SGR mouse reporting. Inside tmux this needs tmux's
+  `mouse on`. To select text while it is on, hold Shift in most terminals;
+  `M` (or `--no-mouse`) leaves the mouse to the terminal.
 
 ## The commands
 

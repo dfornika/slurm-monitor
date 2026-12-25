@@ -58,6 +58,7 @@ type Options struct {
 	Runner slurm.Runner
 	Me     string // the user whose jobs "my jobs" shows
 	Mode   string // shown in the status bar ("demo", "fixtures"), or ""
+	Mouse  bool   // capture the mouse (dragging column headers, the wheel)
 }
 
 // Model is the monitor's state. Create it with New.
@@ -89,6 +90,13 @@ type Model struct {
 	help      bool
 	detail    detailState // Queue: the job detail pane (enter)
 
+	colW    [nTabs]map[string]int // column widths the user set, by name
+	fit     [nTabs]bool           // the widths are auto-fitted (=)
+	colMode bool                  // the column cursor is shown ([ ] < >)
+	colCur  [nTabs]int            // its column, among those shown
+	mouse   bool                  // the mouse is captured, for dragging headers
+	drag    dragState
+
 	sized         bool // the terminal's size is known
 	width, height int
 	now           time.Time
@@ -98,7 +106,7 @@ type Model struct {
 // New is the monitor reading through o.Runner.
 func New(o Options) Model {
 	return Model{runner: o.Runner, me: o.Me, mode: o.Mode, now: time.Now(), width: 100, height: 30,
-		histWho: o.Me, histHours: histWindows[0]}
+		histWho: o.Me, histHours: histWindows[0], mouse: o.Mouse}
 }
 
 type (
@@ -307,6 +315,14 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.gotLog(msg)
 	case tea.KeyPressMsg:
 		return m.key(msg)
+	case tea.MouseClickMsg:
+		return m.mouseClick(msg.Mouse())
+	case tea.MouseMotionMsg:
+		m.mouseDrag(msg.Mouse())
+	case tea.MouseReleaseMsg:
+		m.mouseRelease()
+	case tea.MouseWheelMsg:
+		m.wheel(msg.Mouse())
 	}
 	return m, nil
 }
@@ -378,10 +394,41 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "/":
 		m.searching = true
 	case "esc":
+		if m.colMode {
+			m.colMode = false
+			break
+		}
 		m.query = ""
 		if m.tab == queueTab {
 			m.setWho("")
 		}
+	case "[", "]":
+		cols := m.columns(m.tab)
+		if !m.colMode {
+			m.colMode, m.colCur[m.tab] = true, flexIndex(cols)
+		} else if key == "[" {
+			m.colCur[m.tab] = max(0, m.curCol(m.tab)-1)
+		} else {
+			m.colCur[m.tab] = min(len(cols)-1, m.curCol(m.tab)+1)
+		}
+	case "<", ">":
+		cols := m.columns(m.tab)
+		if !m.colMode {
+			m.colMode, m.colCur[m.tab] = true, flexIndex(cols)
+		}
+		d := 2
+		if key == "<" {
+			d = -2
+		}
+		m.resize(m.tab, cols[m.curCol(m.tab)].name, d)
+	case "=":
+		if m.fit[m.tab] {
+			m.colW[m.tab], m.fit[m.tab] = nil, false
+		} else {
+			m.autoFit(m.tab)
+		}
+	case "M":
+		m.mouse, m.drag = !m.mouse, dragState{}
 	case "s":
 		m.sorts[m.tab] = (m.sorts[m.tab] + 1) % m.sortCount()
 	case "m":
@@ -398,7 +445,7 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.tab == queueTab || m.tab == historyTab {
 			m = m.openPicker()
 		}
-	case "+", "=", "-":
+	case "+", "-":
 		if m.tab == historyTab {
 			k := 0
 			for j, h := range histWindows {
@@ -530,6 +577,9 @@ func (m Model) View() tea.View {
 	v := tea.NewView(content)
 	v.AltScreen = true
 	v.WindowTitle = "slurm-monitor"
+	if m.mouse {
+		v.MouseMode = tea.MouseModeCellMotion
+	}
 	return v
 }
 
@@ -644,12 +694,14 @@ func (m Model) keysLine() string {
 		return dim.Render("↑/↓ select · enter show · esc back")
 	case m.help:
 		return dim.Render("any key: back · q quit")
+	case m.colMode && !(m.tab == queueTab && m.detail.open):
+		return dim.Render("[ ] column · < > narrower, wider · = fit to contents · esc done")
 	case m.tab == queueTab && m.detail.open && m.detail.log != "":
 		return dim.Render("↑/↓ scroll · l stdout · e stderr · esc back to the job · r refresh · q quit")
 	case m.tab == queueTab && m.detail.open:
 		return dim.Render("↑/↓ scroll · l stdout · e stderr · r refresh · esc back · q quit")
 	case m.tab == queueTab:
-		return dim.Render("↑/↓ move · enter job · m my jobs · u user · / filter · s sort · r refresh · tab next · ? help · q quit")
+		return dim.Render("↑/↓ move · enter job · m my jobs · u user · / filter · s sort · r refresh · = fit · tab next · ? help · q quit")
 	case m.tab == historyTab:
 		return dim.Render("↑/↓ move · m my jobs · u user · +/- time window · / filter · s sort · r refresh · ? help · q quit")
 	}
@@ -668,6 +720,10 @@ var helpText = strings.Join([]string{
 	"l, e           job details: the end of its stdout, stderr",
 	"+, -           History: a longer or shorter time window",
 	"esc            clear the filter (and on Queue, the user)",
+	"[ ], < >       pick a column, make it narrower or wider",
+	"=              fit the columns to what they hold (again: as they were)",
+	"               (or drag a column heading: the column on its left resizes)",
+	"M              mouse on or off (hold Shift to select text while on)",
 	"?              this help",
 	"q, ctrl+c      quit",
 	"",

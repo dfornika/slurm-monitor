@@ -63,8 +63,23 @@ var prioColumns = []column{
 	{name: "QOS", w: 7, right: true, rank: 75},
 	{name: "ASSOC", w: 6, right: true, rank: 40},
 	{name: "TRES", w: 10, rank: 30},
-	{name: "NAME", w: 10, flex: true},
-	{name: "REASON", w: 10, flex: true},
+	{name: "NAME", w: 10, flex: true, mid: true},
+	{name: "REASON", w: 16, rank: 80},
+}
+
+// prioVals are a pending job's cells, as plain text; j is its queue line,
+// for its array id, name and reason.
+func prioVals(p slurm.Prio, j slurm.Job) map[string]string {
+	id := p.ID
+	if j.DisplayID != "" {
+		id = j.DisplayID
+	}
+	return map[string]string{
+		"JOBID": id, "USER": p.User, "PARTITION": p.Partition, "PRIORITY": num(p.Priority),
+		"AGE": num(p.Age), "FAIRSHARE": num(p.FairShare), "JOBSIZE": num(p.JobSize),
+		"PART": num(p.PartPrio), "QOS": num(p.QOS), "ASSOC": num(p.Assoc), "TRES": p.TRES,
+		"NAME": j.Name, "REASON": strings.Trim(j.Reason, "()"),
+	}
 }
 
 func (m Model) priorityView(width, rows int) (string, string) {
@@ -78,24 +93,14 @@ func (m Model) priorityView(width, rows int) (string, string) {
 		return ttl, n
 	}
 	byID := m.jobByID()
-	cols := layoutColumns(prioColumns, width)
+	cols := m.columns(priorityTab)
 	sel := m.cursor()
 	start, end := window(m.top[priorityTab], sel, len(ps), rows)
 	ttl += scrollNote(start, end, len(ps))
-	lines := []string{headings(cols)}
+	lines := []string{headings(cols, m.curCol(priorityTab))}
 	for i := start; i < end; i++ {
 		p := ps[i]
-		j := byID[p.ID]
-		id := p.ID
-		if j.DisplayID != "" {
-			id = j.DisplayID
-		}
-		vals := map[string]string{
-			"JOBID": id, "USER": p.User, "PARTITION": p.Partition, "PRIORITY": num(p.Priority),
-			"AGE": num(p.Age), "FAIRSHARE": num(p.FairShare), "JOBSIZE": num(p.JobSize),
-			"PART": num(p.PartPrio), "QOS": num(p.QOS), "ASSOC": num(p.Assoc), "TRES": p.TRES,
-			"NAME": j.Name, "REASON": strings.Trim(j.Reason, "()"),
-		}
+		vals := prioVals(p, byID[p.ID])
 		if i == sel {
 			lines = append(lines, selSty.Render(padR(cells(cols, vals), width)))
 			continue
